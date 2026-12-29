@@ -12,7 +12,7 @@ fn compiled() -> Result<List<String>> {
 
 fn main() {
   let options = cli(Options)?
-  let source = env("./bin/clot", "examples/dns.clot")
+  let source = env("./bin/clot", "emit-c", "examples/dns.clot")
   let saved = write_file("tmp/compiled.c", source)?
   let argv = match options.command {
     TinyCC => ["tcc", "-run", "tmp/compiled.c"],

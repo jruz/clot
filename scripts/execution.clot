@@ -33,7 +33,7 @@ fn peak(command: String, input: String) -> Result<Int> {
 fn strategies() {
   let input = "100.64.0.1\n"
   let saved = write_file("tmp/nameserver", input)?
-  let source = env("./bin/clot", "examples/dns.clot")
+  let source = env("./bin/clot", "emit-c", "examples/dns.clot")
   let written = write_file("tmp/prebuilt.c", source)?
   let built = cc("-O2", "tmp/prebuilt.c", "-o", "tmp/prebuilt")
   let interpreter = "./bin/clot run examples/dns.clot"
