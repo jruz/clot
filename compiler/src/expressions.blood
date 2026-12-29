@@ -148,6 +148,7 @@ priv fn stage(mut p: Parser, mut m: Module, mut b: Block, input: str) -> str fai
     require_type(t, input, "String")?
     if t.text == "lines" { return instruction(mut b, t, "List<String>", .Lines) }
     if t.text == "words" { return instruction(mut b, t, "List<String>", .Words) }
+    if t.text == "fail" { return instruction(mut b, t, "String", .Fail) }
     if t.text == "print" { return instruction(mut b, t, "()", .Print) }
     if m.newtypes.get_view(t.text) is .Some(.IPv4) {
         sequence(mut p, [".", "parse"])?

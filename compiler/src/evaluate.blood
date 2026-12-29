@@ -106,6 +106,7 @@ priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, effects: Effe
                 stack.push(result)
             },
             .Read => stack.push(read_value(at)?),
+            .Fail => { fail Raised { value: invalid(as_text(stack.pop()?, at)?, at) } },
             .Print => {
                 print_value(as_text(stack.pop()?, at)?, at)?
                 stack.push(.Unit)
