@@ -38,6 +38,10 @@ priv enum Validation { Plain, IPv4 }
 
 priv fn type_ref(mut p: Parser) -> Token fails { Diagnostic } {
     let t = name(mut p)?
+    if accept(mut p, ".") {
+        let member = name(mut p)?
+        return Token { at: t.at, text: "${t.text}.${member.text}" }
+    }
     if t.text != "List" && t.text != "Option" { return t }
     expect(mut p, "<")?
     let inner = type_ref(mut p)?
@@ -135,7 +139,7 @@ priv fn skip_body(mut p: Parser) -> u64 fails { Diagnostic } {
     start
 }
 
-priv fn signature(mut p: Parser) -> Signature fails { Diagnostic } {
+priv fn function_header(mut p: Parser) -> Signature fails { Diagnostic } {
     let declaration = p.tokens[p.index-1].at
     let id = name(mut p)?
     expect(mut p, "(")?
@@ -163,8 +167,15 @@ priv fn signature(mut p: Parser) -> Signature fails { Diagnostic } {
         output = .Some(ty)
         if fallible { expect(mut p, ">")? }
     }
-    let start = skip_body(mut p)?
-    Signature { id, params, output, result, start, declaration, end: p.tokens[p.index-1].at + 1 }
+    let last = p.tokens[p.index-1]
+    Signature { id, params, output, result, start: p.index, declaration, end: last.at + last.text.len() }
+}
+
+priv fn signature(mut p: Parser) -> Signature fails { Diagnostic } {
+    let f = function_header(mut p)?
+    let _ = skip_body(mut p)?
+    f.end = p.tokens[p.index-1].at + 1
+    f
 }
 
 priv fn routine(mut p: Parser, mut m: Module, move f: Signature) fails { Diagnostic } {
@@ -213,12 +224,21 @@ priv fn compile_tokens(mut p: Parser, coverage: bool) -> Module fails { Diagnost
 }
 
 priv fn compile_file(mut p: Parser, mut m: Module) fails { Diagnostic } {
+    compile_definitions(mut p, mut m, Map.new(), false)?
+}
+
+priv fn compile_definitions(mut p: Parser, mut m: Module, contracts: Map<str, Signature>, allow_missing: bool) fails { Diagnostic } {
     let tests: Vec<u64> = []
     let functions: Vec<Signature> = []
     while !peek(p).text.is_empty() {
         if accept(mut p, "fn") {
             let f = signature(mut p)?
             if m.signatures.contains(f.id.text) || f.id.text == "print" || f.id.text == "read_line" { fail problem(f.id, "duplicate or reserved function") }
+            if contracts.lookup(f.id.text) is .Some(expected) {
+                check_implementation(expected, f)?
+                f.id = expected.id.clone()
+                f.params = expected.params.clone()
+            }
             m.signatures.insert(f.id.text.clone(), f.clone())
             if f.id.text != "main" { functions.push(f) }
         } else if accept(mut p, "test") {
@@ -238,6 +258,14 @@ priv fn compile_file(mut p: Parser, mut m: Module) fails { Diagnostic } {
         if m.variants.get_view(tag) is .Some(v) && v.payload is .Some(ty) { known_type(m, ty, ty.text)? }
     }
     if m.signatures.lookup("main") is .Some(entry) { functions.push(entry) }
+    for key in contracts.keys_view() {
+        let .Some(f) = contracts.get_view(key) else { continue }
+        for param in f.params { known_type(m, param.ty, param.ty.text)? }
+        if f.output is .Some(ty) { known_type(m, ty, ty.text)? }
+        if m.signatures.contains(key) { continue }
+        if !allow_missing { fail problem(f.id, "missing implementation for ${source_name(key)}") }
+        m.signatures.insert(key.clone(), f.to_owned())
+    }
     for f in functions { routine(mut p, mut m, f.clone())? }
     if tests.is_empty() { return }
     m.instrument = false

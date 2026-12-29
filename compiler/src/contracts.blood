@@ -1,0 +1,46 @@
+namespace clot
+
+priv fn contract_path(file: str) -> str {
+    "${file[0..file.len()-10]}.clot"
+}
+
+priv fn collect_implementation(mut graph: Linker, mut scope: Scope, path: str, prefix: str, root: bool, start: u64, mut tokens: Vec<Token>) -> Option<u64> needs { std.sys.Fs } fails { Diagnostic } {
+    if scope.contracts.len() == 0 || !path.ends_with(".clot") { return .None }
+    let file = "${path[0..path.len()-5]}.impl.clot"
+    let exists = std.sys.Fs.exists(file) catch { _ => { fail Diagnostic { at: start, message: "cannot inspect $file" } } }
+    if !exists { return .None }
+    let body = std.sys.Fs.read_text(file) catch { _ => { fail Diagnostic { at: start, message: "cannot read implementation: $file" } } }
+    let index = graph.sources.len()
+    let p = module_tokens(mut graph, file, body)?
+    collect_file(mut graph, mut scope, mut p, file, prefix, root, true, mut tokens)?
+    .Some(index)
+}
+
+priv fn resolve_contracts(graph: Linker, scope: Scope) -> Map<str, Signature> fails { Diagnostic } {
+    let contracts: Map<str, Signature> = Map.new()
+    for id in scope.contracts.keys_view() {
+        let .Some(header) = scope.contracts.get_view(id) else { continue }
+        let p = resolve(graph, scope, header)?
+        expect(mut p, "fn")?
+        let f = function_header(mut p)?
+        contracts.insert(f.id.text.clone(), f)
+    }
+    contracts
+}
+
+priv fn check_implementation(expected: Signature, actual: Signature) fails { Diagnostic } {
+    let id = source_name(expected.id.text)
+    if expected.result != actual.result {
+        fail problem(actual.id, "incompatible implementation of $id: expected return type ${expected.result}")
+    }
+    if expected.params.len() != actual.params.len() {
+        fail problem(actual.id, "incompatible implementation of $id: expected ${expected.params.len()} parameters")
+    }
+    for i in 0..expected.params.len() {
+        let a = expected.params[i]
+        let b = actual.params[i]
+        if a.id.text != b.id.text || a.ty.text != b.ty.text || a.flag != b.flag || a.short != b.short || a.rest != b.rest {
+            fail problem(b.id, "incompatible implementation of $id: expected parameter ${a.id.text}: ${a.ty.text}")
+        }
+    }
+}

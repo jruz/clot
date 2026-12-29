@@ -1,6 +1,6 @@
 namespace clot
 
-priv enum Tool { Format, FormatCheck, Check, CheckJson, Test(TestOptions) }
+priv enum Tool { Format, FormatCheck, Check { json: bool, strict: bool }, Test(TestOptions) }
 priv struct TestOptions { allowed: Vec<str> = [], coverage: bool = false }
 
 priv fn read_source(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
@@ -24,11 +24,11 @@ priv fn load_source(path: str, mut output: DiagnosticOutput) -> Option<str> need
 
 priv fn linked_source(path: str, source: str, coverage: bool) -> Option<Linker> needs { std.sys.Fs, std.sys.Stdio } {
     let output = DiagnosticOutput {}
-    link_source(path, source, coverage, mut output)
+    link_source(path, source, coverage, false, mut output)
 }
 
-priv fn link_source(path: str, source: str, coverage: bool, mut output: DiagnosticOutput) -> Option<Linker> needs { std.sys.Fs, std.sys.Stdio } {
-    let graph = Linker {}
+priv fn link_source(path: str, source: str, coverage: bool, allow_missing: bool, mut output: DiagnosticOutput) -> Option<Linker> needs { std.sys.Fs, std.sys.Stdio } {
+    let graph = Linker { allow_missing }
     graph.program.instrument = coverage
     link(mut graph, module_path(path), source) catch {
         e => {
@@ -65,7 +65,7 @@ priv fn test_options(args: Vec<str>) -> Option<TestOptions> needs { std.sys.Stdi
 }
 
 priv fn tool_command(root: str, tool: Tool) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { std.sys.IoError } {
-    let output = DiagnosticOutput { json: tool is .CheckJson }
+    let output = DiagnosticOutput { json: tool is .Check { json, .. } && json }
     let status = run_tool(root, tool, mut output)?
     if output.json { std.sys.Stdio.write_out("${std.json.encode(output.batch)}\n")? }
     status
@@ -84,14 +84,20 @@ priv fn run_tool(root: str, tool: Tool, mut output: DiagnosticOutput) -> u8 need
         paths.sort()
     } else { paths.push(root.clone()) }
     let coverage = tool is .Test(config) && config.coverage
+    let allow_missing = tool is .Check { strict, .. } && !strict
     let ran = false
-    for path in paths {
+    for file in paths {
+        let path = file.clone()
+        if file.ends_with(".impl.clot") && !(tool is .Format || tool is .FormatCheck) {
+            path = contract_path(file)
+            if recursive && paths.contains(path) { continue }
+        }
         let .Some(source) = load_source(path, mut output) else { status = 1; continue }
         if tool is .Format || tool is .FormatCheck {
             if format_file(path, source, tool)? != 0 { status = 1 }
             continue
         }
-        let .Some(graph) = link_source(path, source, coverage, mut output) else { status = 1; continue }
+        let .Some(graph) = link_source(path, source, coverage, allow_missing, mut output) else { status = 1; continue }
         let .Test(options) = tool else { continue }
         if graph.program.cases.is_empty() {
             if recursive { continue }

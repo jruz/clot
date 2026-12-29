@@ -3,6 +3,7 @@ namespace clot
 priv struct CommandScope { start: u64, end: u64, names: Vec<str> }
 priv struct SourceFile { path: str, source: str, start: u64 }
 priv struct Linker {
+    allow_missing: bool = false,
     sources: Vec<SourceFile> = [],
     end: u64 = 0,
     active: Set<str> = Set.new(),
@@ -10,6 +11,7 @@ priv struct Linker {
     program: Module = Module {},
 }
 priv struct Scope {
+    contracts: Map<str, Vec<Token>> = Map.new(),
     functions: Set<str> = Set.new(),
     names: Map<str, str> = Map.new(),
     aliases: Map<str, str> = Map.new(),
@@ -138,7 +140,6 @@ priv fn collect_declaration(mut p: Parser, mut scope: Scope, kind: Token, id: To
     }
     if kind.text == "fn" {
         let _ = scope.functions.insert(id.text.clone())
-        while peek(p).text != "{" && !peek(p).text.is_empty() { p.index += 1 }
     }
     let body = skip_body(mut p)?
     if kind.text != "enum" { return }
@@ -155,27 +156,18 @@ priv fn script_tokens(source: str) -> Parser fails { Diagnostic } {
     tokenize(source, true)?
 }
 
-priv fn link(mut graph: Linker, path: str, source: str) needs { std.sys.Fs } fails { Diagnostic } {
-    let root = graph.sources.is_empty()
-    if root {
-        process_type(mut graph.program)
-        http_types(mut graph.program)
-    }
-    let prefix = if root { "" } else { "m${graph.sources.len()}:" }
+priv fn module_tokens(mut graph: Linker, path: str, source: str) -> Parser fails { Diagnostic } {
     let start = graph.end
     graph.sources.push(SourceFile { path: path.clone(), source: source.clone(), start })
     graph.end += source.len() + 1
     let p = script_tokens(source) catch {
         Diagnostic { at, message } => { fail Diagnostic { at: start + at, message: message.clone() } },
     }
-    if root && !(p.tokens.any { t => t.text == "import" || t.text == "pub" }) {
-        compile_file(mut p, mut graph.program)?
-        return
-    }
-    let _ = graph.active.insert(path.clone())
     for t in mut p.tokens { t.at += start }
-    let scope = Scope {}
-    let tokens: Vec<Token> = []
+    p
+}
+
+priv fn collect_file(mut graph: Linker, mut scope: Scope, mut p: Parser, path: str, prefix: str, root: bool, implementation: bool, mut tokens: Vec<Token>) needs { std.sys.Fs } fails { Diagnostic } {
     while !peek(p).text.is_empty() {
         if accept(mut p, "import") {
             import_module(mut graph, mut scope, mut p, path)?
@@ -193,12 +185,54 @@ priv fn link(mut graph: Linker, path: str, source: str) needs { std.sys.Fs } fai
             if exported { fail problem(kind, "cannot export a command") }
             let _ = name(mut p)?
         } else {
-            let id = name(mut p)?
-            bind_name(mut scope, id, "$prefix${id.text}", exported)?
+            let id = peek(p)
+            if kind.text == "fn" {
+                let f = function_header(mut p)?
+                if peek(p).text != "{" {
+                    if implementation || !exported || f.result.is_empty() { fail problem(id, "expected function body or typed public contract") }
+                    if id.text == "print" || id.text == "read_line" { fail problem(id, "reserved function") }
+                    bind_name(mut scope, id, "$prefix${id.text}", true)?
+                    let _ = scope.functions.insert(id.text.clone())
+                    let header = p.tokens.slice(first, p.index)
+                    header.push(Token { text: "", at: f.end })
+                    scope.contracts.insert(id.text.clone(), header)
+                    continue
+                }
+            } else { let _ = name(mut p)? }
+            if scope.contracts.contains(id.text) {
+                if kind.text != "fn" || !exported { fail problem(id, "expected public function implementation") }
+            } else {
+                if implementation && (exported || id.text == "main") { fail problem(id, "no public contract for ${id.text}") }
+                bind_name(mut scope, id, "$prefix${id.text}", exported)?
+            }
             collect_declaration(mut p, mut scope, kind, id, prefix, exported)?
         }
         for i in first..p.index { tokens.push(p.tokens[i].clone()) }
     }
+}
+
+priv fn link(mut graph: Linker, path: str, source: str) needs { std.sys.Fs } fails { Diagnostic } {
+    if path.ends_with(".impl.clot") {
+        fail Diagnostic { at: graph.end, message: "use the contract module ${contract_path(path)} instead of $path" }
+    }
+    let root = graph.sources.is_empty()
+    if root {
+        process_type(mut graph.program)
+        http_types(mut graph.program)
+    }
+    let prefix = if root { "" } else { "m${graph.sources.len()}:" }
+    let start = graph.end
+    let p = module_tokens(mut graph, path, source)?
+    if root && !(p.tokens.any { t => t.text == "import" || t.text == "pub" }) {
+        compile_file(mut p, mut graph.program)?
+        return
+    }
+    let _ = graph.active.insert(path.clone())
+    let scope = Scope {}
+    let tokens: Vec<Token> = []
+    collect_file(mut graph, mut scope, mut p, path, prefix, root, false, mut tokens)?
+    let contracts = resolve_contracts(graph, scope)?
+    let implementation = collect_implementation(mut graph, mut scope, path, prefix, root, start, mut tokens)?
     tokens.push(peek(p))
     let linked = resolve(graph, scope, tokens)?
     if root {
@@ -209,8 +243,12 @@ priv fn link(mut graph: Linker, path: str, source: str) needs { std.sys.Fs } fai
         }
     }
     graph.program.externs.clear()
-    compile_file(mut linked, mut graph.program)?
+    compile_definitions(mut linked, mut graph.program, contracts, graph.allow_missing)?
     if !root {
+        if implementation is .Some(index) {
+            let file = graph.sources[index]
+            graph.program.commands.push(CommandScope { start: file.start, end: file.start + file.source.len(), names: graph.program.externs.clone() })
+        }
         graph.program.commands.push(CommandScope { start, end: start + source.len(), names: graph.program.externs.clone() })
     }
     let _ = graph.active.remove(path)
