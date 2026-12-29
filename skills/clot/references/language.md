@@ -42,7 +42,7 @@ test "empty inventory" {
 
 The mock replaces the loader for this test. `_` matches any argument; the call assertion checks the actual path and count. The mock supplies the successful payload. Because `main` propagates errors, compare `main(...)?` with a string, not `main(...)`.
 
-Run each file's tests separately. Also exercise the real decoder with this `items.json`:
+Run each file's tests separately or [check the entire directory](cli.md#check-a-directory). Also exercise the real decoder with this `items.json`:
 
 ```json
 [{"name":"green","active":true}]
@@ -55,3 +55,13 @@ clot run report.clot -- items.json
 ```
 
 Expect `["green"]`. A missing file should fail, not produce the same output as an empty inventory.
+
+## Extract regex groups
+
+```clot
+fn main() {
+  "port=8080" | regex_captures "([a-z]+)=([0-9]+)"
+}
+```
+
+The stage returns `Result<List<String>>`. The first POSIX extended match comes first, followed by its groups in opening-parenthesis order: `[port=8080, port, 8080]`. An unmatched optional group contributes `""`. No match succeeds with `[]`; an invalid pattern fails.

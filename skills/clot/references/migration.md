@@ -43,6 +43,20 @@ fn main() {
 }
 ```
 
+## Scope a child command
+
+Run this from a project with an `examples` directory:
+
+```clot
+extern printenv
+
+fn main() {
+  exec(["printenv", "MODE"], "examples", ["MODE=preview"]) | trim
+}
+```
+
+Expect `preview`. For `exec`, `capture` and `inherit`, append a working directory and optionally a list of `NAME=VALUE` overrides to the argv argument. Use `""` for the current directory. To supply stdin, use `capture_in(argv, dir, input)` or `capture_in(argv, dir, input, overrides)`. Only this child sees the changes. The same command permissions apply.
+
 ## Map the original interface
 
 | Source pattern | Clot starting point |

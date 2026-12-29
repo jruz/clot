@@ -24,7 +24,7 @@ The CLI exposes `show_label` as `show-label`. Pass `name` positionally and the B
 
 ## Standalone scripts
 
-Use `clot FILE ARGS...` or `clot run FILE -- ARGS...`. Pass script flags directly with the first form, for example `clot first.clot --file hello.clot`. With `#!/usr/bin/env clot` on line one and execute permission, use `./first.clot --file hello.clot`. `clot fmt` preserves the shebang and `clot test` accepts it.
+Use `clot FILE ARGS...` or `clot run FILE -- ARGS...`. Pass script flags directly with the first form, for example `clot first.clot --file hello.clot`. With `#!/usr/bin/env clot` on line one and execute permission, use `./first.clot --file hello.clot`. `clot fmt FILE` prints formatted source with the shebang and imports intact.
 
 Put preview options **before** the task or `run`. With [echo.clot](migration.md):
 
@@ -34,6 +34,28 @@ clot --json --effects run echo.clot -- green
 ```
 
 Look for the external command and stdout effect. Review conditional effects too. Clot cannot see inside external programs. Neither preview is a sandbox. Unlike a preview, `--confirm` can proceed to execution.
+
+## Forward trailing arguments
+
+Save as `args.clot`:
+
+```clot
+fn main(...args: List<String>) {
+  args | join ", "
+}
+```
+
+Both `clot args.clot --short -b` and `clot run args.clot -- --short -b` print `--short, -b`. The final parameter must be `...name: List<String>` to opt in. Once it receives a value (even an unknown flag), it takes the entire remaining argument list. Put the wrapper’s own flags first. Ordinary signatures still reject unknown flags.
+
+## Check a directory
+
+```sh
+clot fmt --check src
+clot check src
+clot test src --coverage
+```
+
+Each command accepts a file or walks a directory recursively for `.clot` files, skipping `.git`. Formatting checks report paths without rewriting files. `check` validates scripts without running them. Directory tests skip files without tests but fail if the entire tree has none. Omit the path to invoke a project task named `check` or `test`.
 
 ## Document and compare APIs
 

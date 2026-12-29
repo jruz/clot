@@ -5,13 +5,13 @@ description: Write, test, and debug Clot scripts and tasks.clot recipes. Use whe
 
 # Clot
 
-Target Clot v0.4.0 unless the project pins another version. Check `command -v clot` and `clot --version`. When upgrading, [compare command behavior](references/migration.md#compare-command-behavior) on the target binary.
+These references target Clot 0.4.0+dev. Respect the project’s pinned version. Check `command -v clot` and `clot --version`. When upgrading, [compare command behavior](references/migration.md#compare-command-behavior) on the target binary.
 
 | Goal | Read |
 | --- | --- |
-| Parse JSON, transform lists, import modules, mock I/O | [Language and tests](references/language.md) |
-| Expose tasks, preview effects, inspect APIs with `doc` and `diff` | [CLI](references/cli.md) |
-| Port an existing script, capture output or inherit a terminal, verify parity | [Migration](references/migration.md) |
+| Parse JSON, extract regex groups, import modules, mock I/O | [Language and tests](references/language.md) |
+| Expose tasks, forward arguments, check directories, preview effects, inspect APIs with `doc` and `diff` | [CLI](references/cli.md) |
+| Port an existing script, scope child commands, capture output or inherit a terminal, verify parity | [Migration](references/migration.md) |
 
 ## Start with a standalone script
 

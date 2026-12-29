@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Clot documentation · v0.4.0</title>
+  <title>Clot documentation · v0.4.0+dev</title>
   <link rel="stylesheet" href="index.css">
   <link rel="icon" href="stack.svg">
 </head>
@@ -12,7 +12,7 @@
   <div class="manual">
     <nav class="index" aria-label="Chapters">
       <a class="index__title" href="#top"><img src="stack.svg" alt="" width="42" height="42"> Clot</a>
-      <strong class="index__group">Guide · v0.4.0</strong>
+      <strong class="index__group">Guide · v0.4.0+dev</strong>
       <a class="index__link" href="#install">Install</a>
       <a class="index__link" href="#tour">Language tour</a>
       <a class="index__link" href="#cli">CLI</a>
@@ -31,7 +31,7 @@
       </header>
       <section id="install">
         <h2>Install</h2>
-        <p>This guide targets <strong>Clot v0.4.0</strong>. After installation, check <code>clot --version</code>.</p>
+        <p>This guide targets <strong>Clot v0.4.0+dev</strong>. Check <code>clot --version</code> after installation. The packaged release may not yet support rest arguments, regex captures, scoped commands or directory checks.</p>
         <p>No checkout needed. With Nix flakes enabled, open a temporary shell on Linux or macOS (x86-64 or ARM64):</p>
         <pre><code>nix shell github:jruz/clot</code></pre>
         <p>Or install the Homebrew cask:</p>
@@ -70,8 +70,15 @@
           <dt><code>clot run FILE [-- ARGS...]</code></dt>
           <dd>Call a script’s <code>main</code>. Put script flags after the separator, as in the <a href="#cookbook">cookbook</a>.</dd>
           <dt><code>clot fmt FILE</code></dt>
-          <dd>Format Clot source. Use <a href="#testing">clot test</a> to run its inline tests.</dd>
+          <dd>Print formatted source with the shebang and imports intact.</dd>
+          <dt><code>clot fmt --check PATH</code></dt>
+          <dd>Report files that need formatting without rewriting them.</dd>
+          <dt><code>clot check PATH</code></dt>
+          <dd>Check the source and its imports without running the script.</dd>
+          <dt><code>clot test PATH</code></dt>
+          <dd>Run <a href="#testing">inline tests</a>. A directory with no tests fails.</dd>
         </dl>
+        <p>For all three PATH forms, pass a file or a directory. Clot visits <code>.clot</code> files recursively, skipping <code>.git</code>. Without a path, <code>clot check</code> and <code>clot test</code> still invoke project tasks.</p>
         <h3>Preview effects</h3>
         <p>Put <code>--effects</code> or <code>--dry-run</code> before the task name or <code>run</code> to preview potential actions without running the script. Use <code>--confirm</code> to review before execution.</p>
         <pre><code>clot --effects run hello.clot</code></pre>
@@ -112,6 +119,24 @@
   inherit([<em>"cat"</em>])
 }</code></pre>
         <p><code>inherit</code> gives the child your stdin, stdout and stderr. It returns an empty string on success, so Clot prints nothing extra. Use <code>exec</code> to process stdout instead, or <code>capture</code> to inspect both streams and the exit status.</p>
+        <h3>Scope a command</h3>
+        <p>Run this script from a project with an <code>examples</code> directory. It prints <samp>preview</samp> without changing the working directory or environment of later commands.</p>
+        <pre><code><b>extern</b> printenv
+
+<b>fn</b> main() {
+  exec([<em>"printenv"</em>, <em>"MODE"</em>], <em>"examples"</em>, [<em>"MODE=preview"</em>]) | trim
+}</code></pre>
+        <p><code>exec</code>, <code>capture</code> and <code>inherit</code> accept a directory after the argument list, then optional <code>NAME=VALUE</code> overrides. Use <code>""</code> for the current directory. To provide stdin, use <code>capture_in(argv, dir, input, overrides)</code>. The same command permissions apply.</p>
+        <h3>Collect trailing arguments</h3>
+        <pre><code><b>fn</b> main(...args: List&lt;String&gt;) {
+  args | join <em>", "</em>
+}</code></pre>
+        <p>Save as <code>args.clot</code>. Run <code>clot args.clot --short -b</code> to print <samp>--short, -b</samp>. A final <code>...args: List&lt;String&gt;</code> collects everything from its first value onward, including unknown flags. Put declared flags first. Without a rest parameter, unknown flags remain errors.</p>
+        <h3>Extract regex groups</h3>
+        <pre><code><b>fn</b> main() {
+  <em>"port=8080"</em> | regex_captures <em>"([a-z]+)=([0-9]+)"</em>
+}</code></pre>
+        <p>The first POSIX extended match comes before its groups: <samp>[port=8080, port, 8080]</samp>. An unmatched optional group contributes <code>""</code>. No match returns <code>[]</code>, while an invalid pattern fails.</p>
         <h3>Switch output with a flag</h3>
         <p>Save a copy of the greeting task as <code>next.clot</code> with this definition. The <code>match</code> expression selects one of two strings. The Boolean flag needs no value.</p>
         <pre><code>/// Greet a teammate.
