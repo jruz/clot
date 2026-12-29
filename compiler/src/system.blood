@@ -1,0 +1,156 @@
+namespace clot
+
+priv struct SystemInputs {
+    args: Vec<str> = [],
+    env: Map<str, Option<str>> = Map.new(),
+}
+
+priv fn system_inputs(args: Vec<str>) -> Option<SystemInputs> needs { std.sys.Env, std.sys.Stdio } {
+    let inputs = SystemInputs {}
+    let i: u64 = 2
+    while i < args.len() {
+        if args[i] == "--" {
+            inputs.args = args.slice(i+1, args.len())
+            break
+        }
+        if args[i] != "--allow-env" || i+1 == args.len() || args[i+1].is_empty() || args[i+1].starts_with("-") || args[i+1].contains("=") {
+            std.sys.Stdio.eprintln("expected --allow-env NAME or -- before script arguments")
+            return .None
+        }
+        let key = args[i+1]
+        inputs.env.insert(key.clone(), std.sys.Env.var(key))
+        i += 2
+    }
+    .Some(inputs)
+}
+
+priv enum SystemOp { ReadFile, WriteFile, Join, Parent, Env, Cli { schema: str } }
+
+priv fn system_builtin(id: str) -> Option<SystemOp> {
+    match id {
+        "read_file" => .Some(.ReadFile),
+        "write_file" => .Some(.WriteFile),
+        "path_join" => .Some(.Join),
+        "path_parent" => .Some(.Parent),
+        "env" => .Some(.Env),
+        "cli" => .Some(.Cli("")),
+        _ => .None,
+    }
+}
+
+priv fn system_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token, op: SystemOp) -> str fails { Diagnostic } {
+    expect(mut p, "(")?
+    if op is .Cli(_) {
+        let schema = name(mut p)?
+        expect(mut p, ")")?
+        check_cli(m, schema)?
+        return instruction(mut b, t, "Result<${schema.text}>", .System(.Cli(schema.text.clone())))
+    }
+    require_type(t, expression(mut p, mut m, mut b)?, "String")?
+    if op is .Join || op is .WriteFile {
+        expect(mut p, ",")?
+        require_type(t, expression(mut p, mut m, mut b)?, "String")?
+    }
+    expect(mut p, ")")?
+    let ty = match op { .Join => "String", .WriteFile => "Result<()>", _ => "Result<String>" }
+    instruction(mut b, t, ty, .System(op.clone()))
+}
+
+priv fn system_value(m: Module, op: SystemOp, mut stack: Vec<Value>, effects: Effects, at: u64) -> Value needs { std.sys.Fs } fails { Diagnostic, NotFound } {
+    if effects.testing && (op is .ReadFile || op is .WriteFile) {
+        fail Diagnostic { at, message: "file access disabled in tests" }
+    }
+    match op {
+        .Cli(schema) => parse_cli(m, m.records.get(schema)?, effects.system.args, at),
+        .Join => {
+            let child = as_text(stack.pop()?, at)?
+            .Text(std.path.join(as_text(stack.pop()?, at)?, child))
+        },
+        .Parent => {
+            let arg = as_text(stack.pop()?, at)?
+            let parent = std.path.parent(arg) catch {
+                NotFound { .. } => { return invalid("path has no parent: $arg", at) },
+            }
+            .Text(parent)
+        },
+        .Env => {
+            let arg = as_text(stack.pop()?, at)?
+            let .Some(entry) = effects.system.env.lookup(arg) else { return invalid("environment access denied; pass --allow-env $arg", at) }
+            let .Some(value) = entry else { return invalid("missing environment variable: $arg", at) }
+            .Text(value)
+        },
+        .ReadFile => {
+            let arg = as_text(stack.pop()?, at)?
+            let text = std.sys.Fs.read_text(arg) catch {
+                std.Malformed { .. } => { return invalid("expected UTF-8 in $arg", at) },
+                std.sys.IoError { .. } => { return invalid("cannot read file: $arg", at) },
+            }
+            .Text(text)
+        },
+        .WriteFile => {
+            let arg = as_text(stack.pop()?, at)?
+            let path = as_text(stack.pop()?, at)?
+            std.sys.write_text(path, arg) catch {
+                std.sys.IoError { .. } => { return invalid("cannot write file: $path", at) },
+            }
+            .Unit
+        },
+    }
+}
+
+priv fn check_cli(m: Module, schema: Token) fails { Diagnostic } {
+    let .Some(fields) = m.records.get_view(schema.text) else { fail problem(schema, "cli expects a record type") }
+    for key in fields.keys_view() {
+        let .Some(ty) = fields.get_view(key) else { fail problem(schema, "missing field type") }
+        if key != "command" && (ty.text == "String" || ty.text == "IpAddress") { continue }
+        let found = false
+        for tag in m.variants.keys_view() {
+            if m.variants.get_view(tag) is .Some(v) && v.owner == ty.text {
+                if v.payload.is_some() { fail problem(ty, "CLI variants cannot take arguments") }
+                found = true
+            }
+        }
+        if !found { fail problem(ty, "expected an enum for $key") }
+    }
+}
+
+priv fn cli_value(m: Module, ty: str, raw: str, label: str, at: u64) -> Value {
+    if ty == "String" { return .Text(raw.clone()) }
+    if ty == "IpAddress" {
+        if !valid_ip(raw) { return invalid("expected IPv4 address for $label", at) }
+        return .Text(raw.clone())
+    }
+    if m.variants.get_view(raw) is .Some(v) && v.owner == ty {
+        return .Variant { tag: raw.clone(), payload: [] }
+    }
+    invalid("expected $ty variant for $label", at)
+}
+
+priv fn parse_cli(m: Module, fields: Map<str, Token>, args: Vec<str>, at: u64) -> Value {
+    let record: Map<str, Value> = Map.new()
+    let i: u64 = 0
+    if fields.get_view("command") is .Some(command) {
+        if args.is_empty() || args[0].starts_with("-") { return invalid("missing subcommand", at) }
+        let cmd = cli_value(m, command.text, args[0], "subcommand", at)
+        if cmd is .Err { .. } { return cmd }
+        record.insert("command", cmd)
+        i += 1
+    }
+    while i < args.len() {
+        let flag = args[i]
+        if !flag.starts_with("--") { return invalid("expected --flag value", at) }
+        let key = flag[2..flag.len()].clone()
+        if key == "command" { return invalid("expected subcommand before flags", at) }
+        let .Some(ty) = fields.get_view(key) else { return invalid("unknown flag: $flag", at) }
+        if record.contains(key) { return invalid("duplicate flag: $flag", at) }
+        if i+1 == args.len() || args[i+1].starts_with("--") { return invalid("missing value for $flag", at) }
+        let value = cli_value(m, ty.text, args[i+1], flag, at)
+        if value is .Err { .. } { return value }
+        record.insert(key, value)
+        i += 2
+    }
+    for key in fields.keys_view() {
+        if !record.contains(key) { return invalid("missing flag: --$key", at) }
+    }
+    .Record(record)
+}

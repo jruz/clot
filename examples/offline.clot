@@ -1,0 +1,15 @@
+enum Command { show, first }
+
+type Options {
+  command: Command,
+  file: String
+}
+
+fn main() {
+  let options = cli(Options)?
+  let text = read_file(options.file)?
+  match options.command {
+    show => text,
+    first => text | lines | first?
+  }
+}

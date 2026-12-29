@@ -27,16 +27,17 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let args = std.os.args()
         let testing = args.len() >= 2 && args[0] == "test"
         let formatting = args.len() == 2 && args[0] == "fmt"
-        let running = args.len() == 2 && (args[0] == "run" || args[0] == "vm")
+        let run = args.len() >= 2 && args[0] == "run"
+        let running = run || (args.len() == 2 && args[0] == "vm")
         let allowed: Vec<str> = []
         let path = if testing || running || formatting { args[1].clone() } else if args.len() == 1 {
             args[0].clone()
         } else {
-            std.sys.Stdio.eprintln("usage: clot [run|vm|fmt] FILE | clot test FILE [--allow COMMAND]...")
+            std.sys.Stdio.eprintln("usage: clot [vm|fmt] FILE | clot run FILE [--allow-env NAME]... [-- ARGS...] | clot test FILE [--allow COMMAND]...")
             return 1
         }
         let i: u64 = 2
-        while i < args.len() {
+        while testing && i < args.len() {
             if args[i] != "--allow" || i + 1 == args.len() {
                 std.sys.Stdio.eprintln("expected --allow COMMAND")
                 return 1
@@ -66,7 +67,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             std.sys.Stdio.write_out(formatted)?
             return 0
         }
-        if testing || (running && args[0] == "run") {
+        if testing || run {
             let module = compile(source) catch {
                 e => {
                     report(path, source, e)
@@ -80,7 +81,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 }
                 return run_tests(module, path, source, allowed)?
             }
-            run_main(module, source.len()) catch {
+            let .Some(inputs) = system_inputs(args) else { return 1 }
+            run_main(module, source.len(), inputs) catch {
                 e => {
                     report(path, source, e)
                     return 1

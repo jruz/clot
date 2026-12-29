@@ -19,6 +19,7 @@ priv enum Op {
     Variant { tag: str, payload: bool }, Record { fields: Vec<str> },
     Call { id: str }, Match { arms: Vec<Branch> }, Unwrap,
     External { command: Command }, Decode { schema: str },
+    System { builtin: SystemOp },
     Read, Print, ParseIp, Lines, Words, First, Last, Equal, IsErr,
 }
 priv struct Expr { at: u64, ty: str, op: Op }

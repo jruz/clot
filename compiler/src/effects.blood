@@ -5,6 +5,7 @@ priv enum Response { Success { output: str }, Failure { message: str } }
 
 priv struct Effects {
     testing: bool,
+    system: SystemInputs = SystemInputs {},
     allowed: Vec<str> = [],
     mocks: Map<str, Response> = Map.new(),
 }

@@ -2,7 +2,7 @@ namespace clot
 
 priv struct Raised { value: Value }
 
-priv fn evaluate(m: Module, b: Block, move locals: Map<str, Value>, effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio } fails { Diagnostic } {
+priv fn evaluate(m: Module, b: Block, move locals: Map<str, Value>, effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { Diagnostic } {
     eval_ops(m, b, move locals, effects, depth) catch {
         Raised { value } => value,
         NotFound { .. } => { fail Diagnostic { at: 0, message: "missing operand" } },
@@ -10,7 +10,7 @@ priv fn evaluate(m: Module, b: Block, move locals: Map<str, Value>, effects: Eff
     }
 }
 
-priv fn call(m: Module, id: str, mut stack: Vec<Value>, effects: Effects, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio } fails { Diagnostic, NotFound } {
+priv fn call(m: Module, id: str, mut stack: Vec<Value>, effects: Effects, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { Diagnostic, NotFound } {
     if depth >= 128 { fail Diagnostic { at, message: "call depth exceeded" } }
     let .Some(f) = m.signatures.get_view(id) else { fail Diagnostic { at, message: "unknown function $id" } }
     let .Some(body) = m.routines.get_view(id) else { fail Diagnostic { at, message: "missing function body" } }
@@ -22,7 +22,7 @@ priv fn call(m: Module, id: str, mut stack: Vec<Value>, effects: Effects, depth:
     evaluate(m, body, move locals, effects, depth+1)?
 }
 
-priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Value>, effects: Effects, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio } fails { Raised, Diagnostic, NotFound } {
+priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Value>, effects: Effects, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { Raised, Diagnostic, NotFound } {
     let key = match input { .Text(s) => s.clone(), .Variant { tag, .. } => tag.clone(), _ => "" }
     for arm in arms {
         if !arm.keys.is_empty() && !arm.keys.contains(key) { continue }
@@ -38,7 +38,7 @@ priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Valu
     fail Diagnostic { at, message: "no matching pattern" }
 }
 
-priv fn eval_ops(m: Module, b: Block, move locals: Map<str, Value>, effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio } fails { Raised, Diagnostic, NotFound } {
+priv fn eval_ops(m: Module, b: Block, move locals: Map<str, Value>, effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { Raised, Diagnostic, NotFound } {
     let stack: Vec<Value> = []
     for expr in b.ops {
         let at = expr.at
@@ -78,6 +78,10 @@ priv fn eval_ops(m: Module, b: Block, move locals: Map<str, Value>, effects: Eff
             .External(cmd) => match execute(cmd, effects)? {
                 .Failure(message) => { fail Raised { value: invalid(message, at) } },
                 .Success(output) => stack.push(.Text(output.clone())),
+            },
+            .System(op) => {
+                let result = system_value(m, op, mut stack, effects, at)?
+                stack.push(result)
             },
             .Read => stack.push(read_value(at)?),
             .Print => {
