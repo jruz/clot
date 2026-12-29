@@ -16,6 +16,11 @@ priv fn invalid(message: str, at: u64) -> Value {
     .Err { message: message.clone(), at }
 }
 
+priv fn source_name(id: str) -> str {
+    let i = id.find(":") catch { NotFound { .. } => { return id.clone() } }
+    id[i+1..id.len()].clone()
+}
+
 priv fn display(value: Value) -> str {
     match value {
         .Unit => "()",
@@ -32,8 +37,9 @@ priv fn display(value: Value) -> str {
             "{ $body }"
         },
         .Variant { tag, payload } => {
-            if payload.is_empty() { return tag.clone() }
-            "$tag(${display(payload[0])})"
+            let label = source_name(tag)
+            if payload.is_empty() { return label }
+            "$label(${display(payload[0])})"
         },
         .List(items) => {
             let parts: Vec<str> = []

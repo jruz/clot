@@ -73,23 +73,24 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             return 0
         }
         if testing || run {
-            let module = compile(source) catch {
+            let graph = Linker {}
+            link(mut graph, std.path.normalize(path), source) catch {
                 e => {
-                    report(path, source, e)
+                    report_linked(graph.sources, e)
                     return 1
                 },
             }
             if testing {
-                if module.cases.is_empty() {
+                if graph.program.cases.is_empty() {
                     report(path, source, Diagnostic { at: source.len(), message: "no tests found" })
                     return 1
                 }
-                return run_tests(module, path, source, allowed)?
+                return run_tests(graph.program, graph.sources, allowed)?
             }
             let .Some(inputs) = system_inputs(args) else { return 1 }
-            run_main(module, source.len(), inputs) catch {
+            run_main(graph.program, source.len(), inputs) catch {
                 e => {
-                    report(path, source, e)
+                    report_linked(graph.sources, e)
                     return 1
                 },
             }

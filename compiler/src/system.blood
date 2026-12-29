@@ -270,8 +270,10 @@ priv fn cli_value(m: Module, ty: str, raw: str, label: str, at: u64) -> Value {
         if !valid_ip(raw) { return invalid("expected IPv4 address for $label", at) }
         return .Text(raw.clone())
     }
-    if m.variants.get_view(raw) is .Some(v) && v.owner == ty {
-        return .Variant { tag: raw.clone(), payload: [] }
+    for tag in m.variants.keys_view() {
+        if source_name(tag) == raw && m.variants.get_view(tag) is .Some(v) && v.owner == ty {
+            return .Variant { tag: tag.clone(), payload: [] }
+        }
     }
     invalid("expected $ty variant for $label", at)
 }

@@ -26,6 +26,12 @@ priv fn require_type(t: Token, actual: str, expected: str) fails { Diagnostic } 
 }
 
 priv fn declared(m: Module, t: Token) fails { Diagnostic } {
+    for file in m.commands {
+        if t.at >= file.start && t.at <= file.end {
+            if file.names.contains(t.text) { return }
+            fail problem(t, "undeclared command: ${t.text}")
+        }
+    }
     if !m.externs.contains(t.text) { fail problem(t, "undeclared command: ${t.text}") }
 }
 
@@ -195,6 +201,11 @@ priv fn compile_tokens(mut p: Parser) -> Module fails { Diagnostic } {
     let m = Module {}
     process_type(mut m)
     http_types(mut m)
+    compile_file(mut p, mut m)?
+    m
+}
+
+priv fn compile_file(mut p: Parser, mut m: Module) fails { Diagnostic } {
     let tests: Vec<u64> = []
     let functions: Vec<Signature> = []
     while !peek(p).text.is_empty() {
@@ -226,5 +237,4 @@ priv fn compile_tokens(mut p: Parser) -> Module fails { Diagnostic } {
         let item = test_case(mut p, mut m)?
         m.cases.push(item)
     }
-    m
 }

@@ -5,6 +5,7 @@ priv struct Parameter { id: Token, ty: Token }
 priv struct Signature { id: Token, params: Vec<Parameter>, output: Option<Token>, result: str, start: u64 }
 priv struct Module {
     externs: Vec<str> = [],
+    commands: Vec<CommandScope> = [],
     types: Vec<str> = ["String", "Bool", "Int", "Number"],
     newtypes: Map<str, Validation> = Map.new(),
     records: Map<str, Map<str, Token>> = Map.new(),
