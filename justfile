@@ -22,6 +22,8 @@ compiler-static:
 
 ci-check:
     just check
+    just test
+    just grammar-check
     just package 0.0.0
 
 [working-directory('compiler')]
@@ -44,6 +46,19 @@ test:
     just compiler-build
     just blood-test
     ./bin/clot run scripts/test.clot
+    ./bin/clot test examples/ip-info.clot --coverage
+    ./bin/clot test examples/readiness.clot --coverage
+
+[working-directory('tree-sitter-clot')]
+grammar-build:
+    tree-sitter generate --js-runtime native --abi 15
+
+[working-directory('tree-sitter-clot')]
+grammar-check: grammar-build
+    tree-sitter parse --quiet ../examples/*.clot ../examples/readiness/*.clot ../scripts/*.clot
+    tree-sitter query queries/highlights.scm ../examples/readiness.clot > /dev/null
+    tree-sitter query queries/locals.scm ../examples/readiness.clot > /dev/null
+    tree-sitter query queries/tags.scm ../examples/readiness.clot > /dev/null
 
 just-fmt-check:
     just \

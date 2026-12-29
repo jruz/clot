@@ -1,0 +1,5 @@
+import "./status" { pass_fail }
+
+pub fn inspect(results: List<Bool>) -> List<String> {
+  results | par_map 2 timeout 1000 { passed => pass_fail(passed) }
+}

@@ -96,6 +96,7 @@
         ripgrep
         fd
         nixfmt
+        tree-sitter
         hyperfine
         time
         tinycc

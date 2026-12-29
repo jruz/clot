@@ -129,6 +129,31 @@ test "real" {
   require(allowed | contains "2 passed, 0 failed", allowed)
 }
 
+fn check_coverage(file: String) -> Result<String> {
+  let fixture = write_file(file, """import "../examples/readiness/status" as status
+test "one branch" { assert status.pass_fail(true) == "ok" }""")?
+  let report = exec(["env", "./bin/clot", "test", file, "--coverage"])
+  let location = require(report | contains "examples/readiness/status.clot:4:5: uncovered branch", report)?
+  require(report | contains "coverage: statements 1/1, branches 1/2", report)
+}
+
+fn reject_module(file: String, source: String, diagnostic: String) -> Result<String> {
+  let saved = write_file(file, source)?
+  let result = capture(["env", "./bin/clot", "test", file])
+  let rejected = require(result.status != 0, ["Unexpected success:", source] | join "\n")?
+  require(result.stderr | contains diagnostic, [diagnostic, result.stderr] | join "\n")
+}
+
+fn check_modules(file: String) -> Result<String> {
+  let cycle = reject_module(file, "import \"./script\" as self", "import cycle")?
+  let private = reject_module(file, "import \"../examples/readiness\" { main }", "does not export main")?
+  let missing = reject_module(file, """import "../examples/readiness/status" as status
+    test "missing" { mock status {} assert status.pass_fail(true) == "ok" }""", "unmocked module function")?
+  reject_module(file, """import "../examples/readiness/status" as status
+    import "../examples/readiness/report" as report
+    test "wrong interface" { mock status = report }""", "replacement missing function")
+}
+
 fn main() {
   let dns = read_file("examples/dns.clot")?
   let plain = check_dns(dns)?
@@ -137,5 +162,7 @@ fn main() {
   let file = "tmp/script.clot"
   let script = check_script(file)?
   let mocks = check_mocks(file)?
+  let coverage = check_coverage(file)?
+  let modules = check_modules(file)?
   exec(["rm", file])
 }

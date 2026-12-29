@@ -1,0 +1,32 @@
+import "./readiness/report" { inspect }
+import "./readiness/status.clot" as status
+import "./readiness/pending" as pending
+
+fn main() {
+  inspect([true, false]) | to json
+}
+
+test "report uses the status module through both aliases" {
+  mock status.pass_fail(_) => "pending"
+  assert inspect([true, false]) == ["pending", "pending"]
+  assert called status.pass_fail(_) == 2
+  assert called status.pass_fail(false) == 1
+}
+
+test "a scoped module can match specific inputs" {
+  mock status {
+    pass_fail(true) => "ready"
+    pass_fail(false) => "waiting"
+  }
+  assert inspect([false, true]) == ["waiting", "ready"]
+}
+
+test "a replacement module uses the same contract" {
+  mock status = pending
+  assert inspect([true]) == ["pending"]
+}
+
+test "real status is restored" {
+  assert called status.pass_fail(_) == 0
+  assert main() == "[\"ok\",\"failed\"]"
+}

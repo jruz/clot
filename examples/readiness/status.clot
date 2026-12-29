@@ -1,0 +1,6 @@
+pub fn pass_fail(passed: Bool) -> String {
+  match passed {
+    true => "ok",
+    false => "failed"
+  }
+}
