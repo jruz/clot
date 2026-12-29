@@ -1,0 +1,121 @@
+namespace clot
+
+@derive(std.Json)
+priv struct ApiEntry {
+    name: str,
+    signature: str,
+    result: str,
+    description: str,
+    arguments: Vec<ArgumentHelp>,
+    location: str,
+}
+
+@derive(std.Json)
+priv struct PublicApi {
+    path: str,
+    functions: Vec<ApiEntry> = [],
+    documented: u64 = 0,
+    externs: Vec<str>,
+    examples: Vec<str> = [],
+}
+
+priv fn api_type(m: Module, ty: str) -> str {
+    if (try ty.find("<")) is .Ok(i) { return "${ty[0..i]}<${api_type(m, ty[i+1..ty.len()-1].clone())}>" }
+    if ty.starts_with("record@") && m.records.get_view(ty) is .Some(fields) {
+        let parts: Vec<str> = []
+        for id in fields.keys_view() {
+            if fields.get_view(id) is .Some(field) { parts.push("$id: ${api_type(m, field.text)}") }
+        }
+        parts.sort()
+        return "{ ${std.text.join(parts, ", ")} }"
+    }
+    source_name(ty)
+}
+
+priv fn api_entry(graph: Linker, f: Signature) -> ApiEntry {
+    let source = graph.sources[0]
+    let info = command_help(graph, f, f.id.text)
+    let params: Vec<str> = []
+    for param in f.params {
+        let label = if param.flag.is_empty() { param.id.text.clone() } else { param.flag.clone() }
+        if !param.short.is_empty() { label.push(" (${param.short})") }
+        params.push("$label: ${api_type(graph.program, param.ty.text)}")
+    }
+    let result = api_type(graph.program, f.result)
+    let signature = "${info.name}(${std.text.join(params, ", ")})"
+    if !result.is_empty() { signature.push(" -> $result") }
+    ApiEntry { name: info.name.clone(), signature, result, description: info.description.clone(), arguments: info.arguments.clone(), location: location(source.path, source.source, f.id.at) }
+}
+
+priv fn public_api(graph: Linker, query: str) -> PublicApi {
+    let path = graph.sources[0].path
+    let api = PublicApi { path: path.clone(), externs: graph.program.externs.clone() }
+    for example in graph.program.cases { api.examples.push(example.title.clone()) }
+    let ids: Vec<str> = []
+    for id in graph.program.signatures.keys_view() {
+        if id == "main" || (graph.exports.get_view(path) is .Some(names) && names.contains(id)) { ids.push(id.clone()) }
+    }
+    ids.sort()
+    for id in ids {
+        if graph.program.signatures.get_view(id) is .Some(f) {
+            let entry = api_entry(graph, f)
+            let types: Vec<str> = []
+            for param in f.params { types.push(api_type(graph.program, param.ty.text)) }
+            types.push(entry.result.clone())
+            if !entry.signature.contains(query) && !entry.description.contains(query) && !std.text.join(types, " -> ").contains(query) { continue }
+            if !entry.description.is_empty() { api.documented += 1 }
+            api.functions.push(entry)
+        }
+    }
+    api
+}
+
+priv fn read_api(path: str) -> Option<Linker> needs { std.sys.Fs, std.sys.Stdio } {
+    let source = std.sys.Fs.read_text(path) catch {
+        _ => { std.sys.Stdio.eprintln("$path: cannot read UTF-8 source"); return .None },
+    }
+    let graph = Linker {}
+    link(mut graph, std.path.normalize(path), source) catch {
+        e => { report_linked(graph.sources, e); return .None },
+    }
+    .Some(graph)
+}
+
+priv fn api_text(api: PublicApi, coverage: bool, check: bool) -> str {
+    let text = ""
+    for entry in api.functions {
+        if check && entry.description.is_empty() { text.push("${entry.location}: missing description for ${entry.name}\n") }
+        if check || coverage { continue }
+        text.push("${entry.signature}\n")
+        if !entry.description.is_empty() { text.push("  ${entry.description.replace("\n", "\n  ")}\n") }
+        for arg in entry.arguments {
+            if !arg.description.is_empty() { text.push("  ${arg.name}: ${arg.description}\n") }
+        }
+    }
+    if coverage || check { text.push("${api.documented}/${api.functions.len()} functions documented\n") }
+    text
+}
+
+priv fn doc_command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let usage = "usage: clot doc [FILE] [--json] [--check] [--coverage] [--search TEXT]"
+    let file = ""
+    let query = ""
+    let i: u64 = 1
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        if is_help(arg) { std.sys.Stdio.write_out("$usage\n")?; return 0 }
+        if arg == "--search" && i < args.len() && !args[i].starts_with("-") { query = args[i].clone(); i += 1; continue }
+        if arg == "--check" || arg == "--coverage" || arg == "--json" { continue }
+        if arg.starts_with("-") || !file.is_empty() { std.sys.Stdio.eprintln(usage); return 1 }
+        file = arg.clone()
+    }
+    let .Some(graph) = read_api(if file.is_empty() { "tasks.clot" } else { file.clone() }) else { return 1 }
+    let api = public_api(graph, query)
+    let check = args.contains("--check")
+    if args.contains("--json") { std.sys.Stdio.write_out("${std.json.encode(api)}\n")? }
+    else { std.sys.Stdio.write_out(api_text(api, args.contains("--coverage"), check))? }
+    if !query.is_empty() && api.functions.is_empty() { std.sys.Stdio.eprintln("no matching function"); return 1 }
+    if check && api.documented != api.functions.len() { return 1 }
+    0
+}
