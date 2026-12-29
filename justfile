@@ -1,8 +1,12 @@
 mod worktrees '.just/worktrees.just'
 
 benchmark-prepare:
+    just clot-run scripts/programs.clot
+
+[positional-arguments]
+clot-run file *args:
     just compiler-build
-    sandbox ./bin/clot run scripts/programs.clot
+    sandbox ./bin/clot run "$@"
 
 compiler-compare:
     nu scripts/compare.nu
