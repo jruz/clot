@@ -25,29 +25,35 @@ fn compiler(args: List<String>) -> Result<String> {
   command("compiler", args)
 }
 
+/// Manage Git worktrees and their branches.
 pub fn worktrees(action: String, args: List<String>, --delete-remote: Bool) -> Result<String> {
   trees.dispatch(action, args, delete_remote)
 }
 
+/// Apply Blood lint fixes to the compiler.
 pub fn fix() -> Result<String> {
   compiler(["blood", "lint", "--fix"])
 }
 
+/// Type-check and lint the compiler.
 pub fn check() -> Result<String> {
   let checked = compiler(["blood", "check"])?
   let linted = compiler(["blood", "lint"])?
   [checked, linted] | join "\n"
 }
 
+/// Build the release interpreter at bin/clot.
 pub fn build() -> Result<String> {
   let directory = make_dir_all("bin")?
   compiler(["blood", "build", "--release", "-o", "../bin/clot"])
 }
 
+/// Run inline tests in a Clot file with coverage.
 pub fn coverage(file: String) -> Result<String> {
   env("./bin/clot", "test", file, "--coverage") | trim
 }
 
+/// Build Clot and run compiler and script tests.
 pub fn test() -> Result<String> {
   let built = build()? | print
   let directory = make_dir_all("tmp")?
@@ -57,6 +63,7 @@ pub fn test() -> Result<String> {
   coverage("examples/readiness.clot")
 }
 
+/// Build the static interpreter at bin/clot-musl with Nix.
 pub fn build_static() -> Result<String> {
   let setup = make_dir_all("tmp")?
   let directory = make_dir_all("bin")?
@@ -65,6 +72,7 @@ pub fn build_static() -> Result<String> {
   "bin/clot-musl"
 }
 
+/// Build and link Clot into ~/.local/bin.
 pub fn install() -> Result<String> {
   let built = build()?
   let home = exec(["printenv", "HOME"]) | trim
@@ -88,10 +96,12 @@ fn grammar(args: List<String>) -> Result<String> {
   command("tree-sitter-clot", args)
 }
 
+/// Generate the Tree-sitter parser.
 pub fn grammar_build() -> Result<String> {
   grammar(["env", "tree-sitter", "generate", "--js-runtime", "native", "--abi", "15"])
 }
 
+/// Validate the Tree-sitter grammar.
 pub fn grammar_check() -> Result<String> {
   let generated = grammar_build()?
   let files = exec(["fd", "--extension", "clot", ".", "examples", "scripts"]) | lines
@@ -120,6 +130,7 @@ fn verify_binary(asset: String, format: String, darwin: Bool) -> Result<String> 
   }
 }
 
+/// Check binary formats and hashes against the release manifest.
 pub fn verify_package(version: String) -> Result<String> {
   let valid = valid_version(version)?
   let linux = verify_binary("clot-linux-x86_64", "elf64-x86-64", false)?
@@ -137,6 +148,7 @@ pub fn verify_package(version: String) -> Result<String> {
   "Verified four release binaries"
 }
 
+/// Build and verify Linux and macOS release assets.
 pub fn package(version: String) -> Result<String> {
   let valid = valid_version(version)?
   let setup = make_dir_all("tmp")?
@@ -145,6 +157,7 @@ pub fn package(version: String) -> Result<String> {
   verify_package(version)
 }
 
+/// Collect compiler execution counts with LLVM.
 pub fn compiler_coverage() -> Result<String> {
   let ready = make_dir_all("tmp")?
   let clean = exec(["rm", "-rf", "tmp/profiles"])
@@ -166,19 +179,23 @@ pub fn compiler_coverage() -> Result<String> {
   }
 }
 
+/// Check the compiler, scripts, documentation, grammar and release artifacts.
 pub fn ci_check() -> Result<String> {
   let checked = check()? | print
   let tested = test()? | print
+  let documented = env("./bin/clot", "doc", "--check") | print
   let measured = compiler_coverage()? | print
   let grammar_ok = grammar_check()? | print
   package("0.0.0")
 }
 
+/// Benchmark script execution.
 pub fn execution_bench() -> Result<String> {
   let built = build()?
   env("LC_ALL=C", "./bin/clot", "run", "scripts/execution.clot")
 }
 
+/// Prepare benchmark programs.
 pub fn benchmark_prepare() -> Result<String> {
   let built = build()?
   let dir = make_dir_all("tmp")?
@@ -200,10 +217,12 @@ fn compare(script: String) -> Result<String> {
   sandbox(script)
 }
 
+/// Compare compiler performance in the benchmark sandbox.
 pub fn compiler_compare() -> Result<String> {
   compare("scripts/compare.clot")
 }
 
+/// Compare execution performance in the benchmark sandbox.
 pub fn execution_compare() -> Result<String> {
   compare("scripts/compare-execution.clot")
 }
