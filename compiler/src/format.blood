@@ -103,8 +103,9 @@ priv fn format_source(source: str) -> str fails { Diagnostic } {
             if word == "{" { depth += 1 }
             if word == "}" { depth -= 1 }
         }
+        let contract = kind == "fn" && word == "}" && p.tokens[i+1].text == "{"
         let alias = kind == "import" && previous == "as"
-        declaration = depth == 0 && (alias || word == "}" || (kind == "extern" && !declaration) || (previous == "where" && word == "valid_ip"))
+        declaration = depth == 0 && !contract && (alias || word == "}" || (kind == "extern" && !declaration) || (previous == "where" && word == "valid_ip"))
         previous = word.clone()
         end = token.at + word.len()
     }

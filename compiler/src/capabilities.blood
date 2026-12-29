@@ -1,0 +1,118 @@
+namespace clot
+
+priv fn declared_capabilities(mut p: Parser) -> Option<Vec<str>> fails { Diagnostic } {
+    if !accept(mut p, "needs") { return .None }
+    expect(mut p, "{")?
+    let names: Vec<str> = []
+    while !accept(mut p, "}") {
+        let t = name(mut p)?
+        match t.text {
+            "process" | "http" | "stdio" | "fs" | "env" | "cli" | "system" => {},
+            _ => { fail problem(t, "unknown capability: ${t.text}; expected process, http, stdio, fs, env, cli or system") },
+        }
+        if names.contains(t.text) { fail problem(t, "duplicate capability: ${t.text}") }
+        names.push(t.text.clone())
+        if !accept(mut p, ",") {
+            expect(mut p, "}")?
+            break
+        }
+    }
+    names.sort()
+    .Some(names)
+}
+
+priv fn add_capability(mut names: Vec<str>, name: str) {
+    if !names.contains(name) { names.push(name.clone()) }
+}
+
+priv fn capability(op: Op) -> Option<str> {
+    match op {
+        .External { .. } | .Argv { .. } => .Some("process"),
+        .Http { .. } => .Some("http"),
+        .Read | .Print => .Some("stdio"),
+        .System(builtin) => match builtin {
+            .Join | .Parent | .Name | .Stem | .Extension => .None,
+            .CpuCount => .Some("system"),
+            .Env | .EnvConfig { .. } => .Some("env"),
+            .Cli { .. } => .Some("cli"),
+            _ => .Some("fs"),
+        },
+        _ => .None,
+    }
+}
+
+@derive(std.Json)
+priv struct EffectSummary { id: str, declared: Option<Vec<str>>, direct: Vec<str>, inferred: Vec<str> }
+
+@derive(std.Json)
+priv struct EffectReport { definitions: Vec<EffectSummary> = [] }
+
+priv fn infer_capabilities(graph: DefinitionGraph) -> EffectReport fails { NotFound } {
+    let report = EffectReport {}
+    let indices: Map<str, u64> = Map.new()
+    let pending: Vec<u64> = []
+    for def in graph.definitions {
+        let index = report.definitions.len()
+        indices.insert(def.id.clone(), index)
+        if !def.direct.is_empty() { pending.push(index) }
+        report.definitions.push(EffectSummary { id: def.id.clone(), declared: def.declared.clone(), direct: def.direct.clone(), inferred: def.direct.clone() })
+    }
+    while !pending.is_empty() {
+        let index = pending.pop()?
+        let effects = report.definitions[index].inferred.clone()
+        for caller in graph.definitions[index].callers {
+            let target = indices.get(caller)?
+            let before = report.definitions[target].inferred.len()
+            for name in effects { add_capability(mut report.definitions[target].inferred, name) }
+            if report.definitions[target].inferred.len() != before { pending.push(target) }
+        }
+    }
+    for summary in mut report.definitions { summary.inferred.sort() }
+    report
+}
+
+priv fn analyze_capabilities(graph: Linker) -> EffectReport fails { Diagnostic } {
+    let definitions = definition_graph(graph)
+    let report = infer_capabilities(definitions) catch {
+        NotFound { .. } => { fail Diagnostic { at: 0, message: "incomplete effect graph" } },
+    }
+    for i in 0..report.definitions.len() {
+        let summary = report.definitions[i]
+        let .Some(names) = summary.declared else { continue }
+        for effect in summary.inferred {
+            if names.contains(effect) { continue }
+            let def = definitions.definitions[i]
+            for file in graph.sources {
+                if file.path != def.path { continue }
+                fail Diagnostic { at: file.start + def.start, message: "${def.id} uses undeclared effect: $effect; add it to needs or remove the effect" }
+            }
+        }
+    }
+    report
+}
+
+priv fn check_capabilities(graph: Linker) fails { Diagnostic } {
+    for key in graph.program.signatures.keys_view() {
+        if graph.program.signatures.get_view(key) is .Some(f) && f.capabilities is .Some(_) {
+            let _ = analyze_capabilities(graph)?
+            return
+        }
+    }
+}
+
+priv fn effects_command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.len() != 3 || args[2] != "--json" {
+        std.sys.Stdio.eprintln("usage: clot effects FILE --json")
+        return 1
+    }
+    let .Some(source) = read_source(args[1]) else { return 1 }
+    let .Some(graph) = linked_source(args[1], source, false) else { return 1 }
+    let report = analyze_capabilities(graph) catch {
+        error => {
+            report_linked(graph.sources, error)
+            return 1
+        },
+    }
+    std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+    0
+}

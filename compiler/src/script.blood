@@ -167,8 +167,9 @@ priv fn function_header(mut p: Parser) -> Signature fails { Diagnostic } {
         output = .Some(ty)
         if fallible { expect(mut p, ">")? }
     }
+    let capabilities = declared_capabilities(mut p)?
     let last = p.tokens[p.index-1]
-    Signature { id, params, output, result, start: p.index, declaration, end: last.at + last.text.len() }
+    Signature { id, params, output, result, capabilities, start: p.index, declaration, end: last.at + last.text.len() }
 }
 
 priv fn signature(mut p: Parser) -> Signature fails { Diagnostic } {
@@ -236,6 +237,12 @@ priv fn compile_definitions(mut p: Parser, mut m: Module, contracts: Map<str, Si
             if m.signatures.contains(f.id.text) || f.id.text == "print" || f.id.text == "read_line" { fail problem(f.id, "duplicate or reserved function") }
             if contracts.lookup(f.id.text) is .Some(expected) {
                 check_implementation(expected, f)?
+                if expected.capabilities is .Some(names) {
+                    if f.capabilities is .Some(actual) && actual != names {
+                        fail problem(f.id, "incompatible implementation of ${source_name(f.id.text)}: needs must match the public contract")
+                    }
+                    f.capabilities = expected.capabilities.clone()
+                }
                 f.id = expected.id.clone()
                 f.params = expected.params.clone()
             }
