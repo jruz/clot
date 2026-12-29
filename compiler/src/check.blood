@@ -17,9 +17,7 @@ priv fn constant(program: Program, token: Token, expected: str) -> str fails { D
             fail problem(token, ip_error(value))
         }
         if expected == "String" || expected == "IpAddress" {
-            return std.json.decode<str>(value) catch {
-                std.json.Bad { .. } => { fail problem(token, "invalid string") },
-            }
+            return string_value(token)?
         }
     } else if program.enums.get_view(expected) is .Some(items) {
         for i in 0..items.len() {

@@ -22,6 +22,7 @@ pub fn load(file: String) -> Result<List<Item>> {
 
 - Give `from json` an expected type. Here the return annotation tells it to decode an array of records, not a single object.
 - Use `?` to propagate a failed read. The final decode already returns the required result. Keep `names` independent of file and parse failures.
+- Use double quotes for ANSI escapes: `"\x1b[31mHello\x1b[0m"` sets red and resets it. `\e` and `\u001b` also encode ESC. Triple-quoted strings stay literal.
 - Pipe lists through `filter` before `map` when the predicate needs fields the projection discards. Sort the resulting strings, not the records.
 
 Save `report.clot` beside `names.clot`. Relative imports resolve from the importing file, so an executable symlink looks for `names.clot` beside the target, not beside the link. Qualify public functions with the alias:

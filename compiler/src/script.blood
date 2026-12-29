@@ -5,9 +5,7 @@ priv fn literal(mut p: Parser) -> str fails { Diagnostic } {
     if !t.text.starts_with("\"") { fail problem(t, "expected string") }
     p.index += 1
     if t.text.starts_with("\"\"\"") { return t.text[3..t.text.len()-3].clone() }
-    std.json.decode<str>(t.text) catch {
-        std.json.Bad { .. } => { fail problem(t, "invalid string") },
-    }
+    string_value(t)?
 }
 
 priv fn address(mut p: Parser) -> str fails { Diagnostic } {

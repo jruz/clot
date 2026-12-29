@@ -57,6 +57,7 @@
         <p>Read the expression from left to right. The pipe sends <code>name</code> to <code>trim</code> to remove surrounding whitespace. Square brackets collect the greeting and cleaned name into a list. A second pipe passes that list to <code>join</code>, with a space as the separator.</p>
         <pre><code>clot greet Ada</code></pre>
         <p>The shell passes <code>Ada</code> as the first argument. The task returns <samp>Hello Ada</samp>.</p>
+        <p>For terminal colors, <code>"\x1b[31mHello\x1b[0m"</code> prints a red greeting and resets the color. Double-quoted strings accept <code>\x1b</code>, <code>\e</code> and <code>\u001b</code> for ESC.</p>
       </section>
       <section id="cli">
         <h2>CLI</h2>
