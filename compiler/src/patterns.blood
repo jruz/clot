@@ -22,6 +22,8 @@ priv fn match_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token) -> str 
                     require_type(pattern, input, "String")?
                     key = literal(mut p)?
                 }
+            } else if input == "Bool" && (accept(mut p, "true") || accept(mut p, "false")) {
+                key = pattern.text.clone()
             } else if accept(mut p, "_") {
                 wildcard = true
                 break
@@ -65,7 +67,7 @@ priv fn match_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token) -> str 
     let end = peek(p)
     expect(mut p, "}")?
     if !wildcard {
-        let found = false
+        let found = input == "Bool" && seen.contains("true") && seen.contains("false")
         for tag in m.variants.keys_view() {
             if m.variants.get_view(tag) is .Some(v) && v.owner == input {
                 found = true

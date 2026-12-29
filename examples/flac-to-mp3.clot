@@ -1,4 +1,9 @@
-type Options { file: String }
+extern ffmpeg
+
+type Options {
+  file: String
+  execute: Bool
+}
 
 type Entry {
   kind: String
@@ -51,13 +56,22 @@ fn command(item: Track) -> List<String> {
    item.destination]
 }
 
-fn plan(output: String, tracks: List<Track>, existing: List<String>) -> String {
+fn convert(output: String, tracks: List<Track>) -> Result<String> {
+  let ready = make_dir_all(output)?
+  let results = tracks | par_map cpu_count() timeout 30000 { item => exec(command(item)) }
+  { output: output, results: results } | to json
+}
+
+fn plan(output: String, tracks: List<Track>, existing: List<String>, execute: Bool) -> Result<String> {
   let conflicts = tracks
     | map { item => collision(item, existing) }
     | filter { path => path != "" }
     | join ", "
   match conflicts {
-    "" => { output: output, commands: tracks | par_map 4 timeout 30000 { item => command(item) } } | to json,
+    "" => match execute {
+      true => convert(output, tracks)?,
+      false => { output: output, commands: tracks | par_map cpu_count() timeout 30000 { item => command(item) } } | to json
+    },
     paths => ["flac-to-mp3: output already exists: ", paths] | join "" | fail
   }
 }
@@ -73,6 +87,6 @@ fn main() {
   let sources = tracks | map { item => item.source } | join ""
   match sources {
     "" => ["flac-to-mp3: no FLAC files in ", input.folder] | join "" | fail,
-    _ => plan(output, tracks, input.existingOutputs)
+    _ => plan(output, tracks, input.existingOutputs, options.execute)?
   }
 }

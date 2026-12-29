@@ -19,7 +19,7 @@ priv enum Op {
     Literal { text: str }, Load { id: str }, Bind { id: str }, Field { id: str },
     Variant { tag: str, payload: bool }, Record { fields: Vec<str> },
     Call { id: str }, Match { arms: Vec<Branch> }, Unwrap,
-    External { command: Command }, Decode { format: InputFormat, schema: str }, Encode,
+    Argv, External { command: Command }, Decode { format: InputFormat, schema: str }, Encode,
     Http { request: HttpOp },
     System { builtin: SystemOp },
     List { count: u64 }, Transform { closure: Closure }, TextStage { stage: TextStage },

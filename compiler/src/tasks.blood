@@ -1,7 +1,7 @@
 namespace clot
 
 @derive(Copy)
-priv struct TaskOptions { jobs: u64, timeout_ns: u64, settled: bool }
+priv struct TaskOptions { limit_at: u64, timeout_ns: u64, settled: bool }
 priv enum JobFailure { Invalid { diagnostic: Diagnostic }, Failed { value: Value } }
 
 priv fn task_limit(mut p: Parser, label: str, max: u64) -> u64 fails { Diagnostic } {
@@ -14,18 +14,33 @@ priv fn task_limit(mut p: Parser, label: str, max: u64) -> u64 fails { Diagnosti
     n
 }
 
-priv fn task_options(mut p: Parser, t: Token) -> Option<TaskOptions> fails { Diagnostic } {
+priv fn task_options(mut p: Parser, mut m: Module, mut b: Block, t: Token) -> Option<TaskOptions> fails { Diagnostic } {
     if t.text == "map" || t.text == "filter" { return .None }
-    let jobs = task_limit(mut p, "job count", std.u64.MAX)?
+    let limit = peek(p)
+    if !limit.text.is_empty() && digit(limit.text.byte(0)) {
+        let jobs = task_limit(mut p, "job count", std.u64.MAX)?
+        let _ = instruction(mut b, limit, "String", .Literal("$jobs"))
+    } else {
+        expected_expression(mut p, mut m, mut b, "String")?
+    }
     expect(mut p, "timeout")?
     let ms = task_limit(mut p, "timeout in milliseconds", std.i64.MAX.to_u64() / 1000000)?
-    .Some(TaskOptions { jobs, timeout_ns: ms * 1000000, settled: t.text == "par_map_settled" })
+    .Some(TaskOptions { limit_at: limit.at, timeout_ns: ms * 1000000, settled: t.text == "par_map_settled" })
 }
 
-priv fn parallel_map(m: Module, closure: Closure, items: Vec<Value>, locals: Map<str, Value>, effects: Effects, depth: u64, options: TaskOptions) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } fails { Diagnostic, Raised } {
+priv fn job_count(value: Value, at: u64) -> u64 fails { Diagnostic } {
+    let raw = as_text(value, at)?
+    let jobs = std.num.parse_u64(raw) catch {
+        _ => { fail Diagnostic { at, message: "expected a positive integer job count" } },
+    }
+    if jobs == 0 { fail Diagnostic { at, message: "job count must be positive" } }
+    jobs
+}
+
+priv fn parallel_map(jobs: u64, m: Module, closure: Closure, items: Vec<Value>, locals: Map<str, Value>, effects: Effects, depth: u64, options: TaskOptions) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } fails { Diagnostic, Raised } {
     let context = effects.clone()
     if context.timeout_ns == 0 || options.timeout_ns < context.timeout_ns { context.timeout_ns = options.timeout_ns }
-    let results = std.tasks.all_n<Value, JobFailure>(items.len(), options.jobs) { i =>
+    let results = std.tasks.all_n<Value, JobFailure>(items.len(), jobs) { i =>
         let bindings = locals.clone()
         bindings.insert(closure.parameter.id.text.clone(), items[i].clone())
         let result = evaluate(m, closure.body, move bindings, context, depth) catch {

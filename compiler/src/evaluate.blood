@@ -23,7 +23,7 @@ priv fn call(m: Module, id: str, mut stack: Vec<Value>, effects: Effects, depth:
 }
 
 priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Value>, effects: Effects, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } fails { Raised, Diagnostic, NotFound } {
-    let key = match input { .Text(s) => s.clone(), .Variant { tag, .. } => tag.clone(), _ => "" }
+    let key = match input { .Text(_) | .Bool(_) => display(input), .Variant { tag, .. } => tag.clone(), _ => "" }
     for arm in arms {
         if !arm.keys.is_empty() && !arm.keys.contains(key) { continue }
         let scope = locals.clone()
@@ -36,6 +36,13 @@ priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Valu
         return eval_ops(m, arm.body, mut scope, effects, depth)?
     }
     fail Diagnostic { at, message: "no matching pattern" }
+}
+
+priv fn run_command(cmd: Command, effects: Effects, mut stack: Vec<Value>) needs { std.sys.Process } fails { Diagnostic, Raised } {
+    match execute(cmd, effects, mut stack)? {
+        .Failure(message) => { fail Raised { value: invalid(message, cmd.id.at) } },
+        .Success(output) => stack.push(.Text(output.clone())),
+    }
 }
 
 priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } fails { Raised, Diagnostic, NotFound } {
@@ -54,8 +61,8 @@ priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, effects: Effe
                 stack.push(list)
             },
             .Transform(closure) => {
-                let input = stack.pop()?
-                stack.push(apply_transform(m, closure, input, locals, effects, depth)?)
+                let result = apply_transform(m, closure, mut stack, locals, effects, depth)?
+                stack.push(result)
             },
             .TextStage(op) => {
                 let result = apply_text(op, mut stack, at)?
@@ -93,10 +100,11 @@ priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, effects: Effe
                 for _ in fields { let _ = stack.pop()? }
                 stack.push(.Record(record))
             },
-            .External(cmd) => match execute(cmd, effects, mut stack)? {
-                .Failure(message) => { fail Raised { value: invalid(message, at) } },
-                .Success(output) => stack.push(.Text(output.clone())),
+            .Argv => {
+                let cmd = argv_command(m, stack.pop()?, at)?
+                run_command(cmd, effects, mut stack)?
             },
+            .External(cmd) => run_command(cmd, effects, mut stack)?,
             .Http(op) => {
                 let result = http_value(op, mut stack, effects, at)?
                 stack.push(result)

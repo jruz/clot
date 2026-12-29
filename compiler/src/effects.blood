@@ -6,10 +6,20 @@ priv enum Response { Success { output: str }, Failure { message: str } }
 priv struct Effects {
     testing: bool,
     timeout_ns: u64 = 0,
-    system: SystemInputs = SystemInputs {},
+    system: SystemInputs,
     allowed: Vec<str> = [],
     http: Map<str, HttpReply> = Map.new(),
     mocks: Map<str, Response> = Map.new(),
+}
+
+priv fn argv_command(m: Module, value: Value, at: u64) -> Command fails { Diagnostic } {
+    let .List(items) = value else { fail Diagnostic { at, message: "expected List<String>" } }
+    if items.is_empty() { fail Diagnostic { at, message: "exec requires a command name" } }
+    let id = Token { at, text: as_text(items[0], at)? }
+    declared(m, id)?
+    let args: Vec<str> = []
+    for i in 1..items.len() { args.push(as_text(items[i], at)?) }
+    Command { id, args }
 }
 
 priv fn execute(command: Command, effects: Effects, mut stack: Vec<Value>) -> Response needs { std.sys.Process } fails { Diagnostic } {
@@ -19,6 +29,9 @@ priv fn execute(command: Command, effects: Effects, mut stack: Vec<Value>) -> Re
     let start = stack.len() - command.count
     for i in start..stack.len() { cmd.args.push(as_text(stack[i], command.id.at)?) }
     stack.truncate(start)
+    for arg in cmd.args {
+        if arg.contains("\x00") { fail problem(command.id, "command arguments cannot contain NUL") }
+    }
     if effects.mocks.lookup(command.id.text) is .Some(mock) { return mock }
     if effects.testing && !effects.allowed.contains(command.id.text) {
         fail problem(command.id, "unmocked command: ${command.id.text}; mock it or pass --allow ${command.id.text}")

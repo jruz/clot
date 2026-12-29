@@ -1,12 +1,13 @@
 namespace clot
 
 priv struct SystemInputs {
+    cpu_count: u64,
     args: Vec<str> = [],
     env: Map<str, Option<str>> = Map.new(),
 }
 
-priv fn system_inputs(args: Vec<str>) -> Option<SystemInputs> needs { std.sys.Env, std.sys.Stdio } {
-    let inputs = SystemInputs {}
+priv fn system_inputs(args: Vec<str>) -> Option<SystemInputs> needs { std.os.Libc, std.sys.Env, std.sys.Stdio } {
+    let inputs = SystemInputs { cpu_count: std.os.cpu_count() }
     let i: u64 = 2
     while i < args.len() {
         if args[i] == "--" {
@@ -25,13 +26,15 @@ priv fn system_inputs(args: Vec<str>) -> Option<SystemInputs> needs { std.sys.En
 }
 
 priv enum SystemOp {
-    ReadFile, WriteFile, ListDir, WalkFiles, IsFile, IsDir, Exists, CreateDirAll,
+    CpuCount, MakeDir, ReadFile, WriteFile, ListDir, WalkFiles, IsFile, IsDir, Exists, CreateDirAll,
     Join, Parent, Name, Stem, Extension,
     Env, EnvConfig { schema: str }, Cli { schema: str },
 }
 
 priv fn system_builtin(id: str) -> Option<SystemOp> {
     match id {
+        "cpu_count" => .Some(.CpuCount),
+        "make_dir_all" => .Some(.MakeDir),
         "read_file" => .Some(.ReadFile),
         "write_file" => .Some(.WriteFile),
         "list_dir" => .Some(.ListDir),
@@ -54,6 +57,10 @@ priv fn system_builtin(id: str) -> Option<SystemOp> {
 
 priv fn system_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token, op: SystemOp) -> str fails { Diagnostic } {
     expect(mut p, "(")?
+    if op is .CpuCount {
+        expect(mut p, ")")?
+        return instruction(mut b, t, "String", .System(.CpuCount))
+    }
     if op is .Cli(_) || op is .EnvConfig(_) {
         let schema = name(mut p)?
         expect(mut p, ")")?
@@ -74,7 +81,7 @@ priv fn system_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token, op: Sy
         .Join | .Extension => "String",
         .ListDir | .WalkFiles => "Result<List<String>>",
         .IsFile | .IsDir | .Exists => "Result<Bool>",
-        .WriteFile | .CreateDirAll => "Result<()>",
+        .MakeDir | .WriteFile | .CreateDirAll => "Result<()>",
         _ => "Result<String>",
     }
     instruction(mut b, t, ty, .System(op.clone()))
@@ -112,13 +119,14 @@ priv fn path_component(op: SystemOp, path: str, at: u64) -> Value {
 
 priv fn system_value(m: Module, op: SystemOp, mut stack: Vec<Value>, effects: Effects, at: u64) -> Value needs { std.sys.Fs } fails { Diagnostic, NotFound } {
     let accesses_files = match op {
-        .ReadFile | .WriteFile | .ListDir | .WalkFiles | .IsFile | .IsDir | .Exists | .CreateDirAll => true,
+        .MakeDir | .ReadFile | .WriteFile | .ListDir | .WalkFiles | .IsFile | .IsDir | .Exists | .CreateDirAll => true,
         _ => false,
     }
     if effects.testing && accesses_files {
         fail Diagnostic { at, message: "file access disabled in tests" }
     }
     match op {
+        .CpuCount => .Text("${effects.system.cpu_count}"),
         .EnvConfig(schema) => decode_env(m, schema, effects.system, at),
         .Cli(schema) => parse_cli(m, m.records.get(schema)?, effects.system.args, at),
         .Join => {
@@ -168,6 +176,13 @@ priv fn system_value(m: Module, op: SystemOp, mut stack: Vec<Value>, effects: Ef
             let .Some(value) = entry else { return invalid("missing environment variable: $arg", at) }
             .Text(value)
         },
+        .MakeDir => {
+            let path = as_text(stack.pop()?, at)?
+            std.sys.Fs.make_dir_all(path) catch {
+                std.sys.IoError { .. } => { return invalid("cannot create directory: $path", at) },
+            }
+            .Unit
+        },
         .ReadFile => {
             let arg = as_text(stack.pop()?, at)?
             let text = std.sys.Fs.read_text(arg) catch {
@@ -205,7 +220,7 @@ priv fn check_cli(m: Module, schema: Token) fails { Diagnostic } {
     let .Some(fields) = m.records.get_view(schema.text) else { fail problem(schema, "cli expects a record type") }
     for key in fields.keys_view() {
         let .Some(ty) = fields.get_view(key) else { fail problem(schema, "missing field type") }
-        if key != "command" && (ty.text == "String" || ty.text == "IpAddress") { continue }
+        if key != "command" && (ty.text == "String" || ty.text == "IpAddress" || ty.text == "Bool") { continue }
         let found = false
         for tag in m.variants.keys_view() {
             if m.variants.get_view(tag) is .Some(v) && v.owner == ty.text {
@@ -246,6 +261,11 @@ priv fn parse_cli(m: Module, fields: Map<str, Token>, args: Vec<str>, at: u64) -
         if key == "command" { return invalid("expected subcommand before flags", at) }
         let .Some(ty) = fields.get_view(key) else { return invalid("unknown flag: $flag", at) }
         if record.contains(key) { return invalid("duplicate flag: $flag", at) }
+        if ty.text == "Bool" {
+            record.insert(key, .Bool(true))
+            i += 1
+            continue
+        }
         if i+1 == args.len() || args[i+1].starts_with("--") { return invalid("missing value for $flag", at) }
         let value = cli_value(m, ty.text, args[i+1], flag, at)
         if value is .Err { .. } { return value }
@@ -253,7 +273,10 @@ priv fn parse_cli(m: Module, fields: Map<str, Token>, args: Vec<str>, at: u64) -
         i += 2
     }
     for key in fields.keys_view() {
-        if !record.contains(key) { return invalid("missing flag: --$key", at) }
+        if record.contains(key) { continue }
+        if fields.get_view(key) is .Some(ty) && ty.text == "Bool" {
+            record.insert(key.clone(), .Bool(false))
+        } else { return invalid("missing flag: --$key", at) }
     }
     .Record(record)
 }

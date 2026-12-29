@@ -1,1 +1,1 @@
-Package { name: "clot", entry: "clot.main" }
+Package { name: "clot", entry: "clot.main", ffi: Ffi {} }

@@ -120,6 +120,13 @@ priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagn
     }
     if m.signatures.lookup(t.text) is .Some(f) { return call_expr(mut p, mut m, mut b, f, t)? }
     if m.externs.contains(t.text) { return external(mut p, mut m, mut b, t)? }
+    if t.text == "exec" {
+        expect(mut p, "(")?
+        expected_expression(mut p, mut m, mut b, "List<String>")?
+        expect(mut p, ")")?
+        b.fallible = true
+        return instruction(mut b, t, "String", .Argv)
+    }
     if http_builtin(t.text) is .Some(method) { return http_expr(mut p, mut m, mut b, t, method)? }
     if system_builtin(t.text) is .Some(op) { return system_expr(mut p, mut m, mut b, t, op)? }
     if peek(p).text == "(" { fail problem(t, "unknown function: ${t.text}") }
