@@ -46,7 +46,7 @@ priv fn script_token_end(s: str, start: u64) -> u64 fails { Diagnostic } {
     if (c == '=' || c == '!') && i < s.len() && s.byte(i) == '=' { return i + 1 }
     if digit(c) {
         while i < s.len() && digit(s.byte(i)) { i += 1 }
-        if i < s.len() && (s.byte(i) == ',' || s.byte(i) == ')') { return i }
+        if i < s.len() && (s.byte(i) == ',' || s.byte(i) == ')' || s.byte(i) == ']' || s.byte(i) == '<' || s.byte(i) == '>') { return i }
     }
     if c == '-' || digit(c) || s[start..s.len()].starts_with("https://") || s[start..s.len()].starts_with("http://") {
         while i < s.len() && s.byte(i) > 32 && s.byte(i) != '|' && s.byte(i) != '}' { i += 1 }

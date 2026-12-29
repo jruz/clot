@@ -6,11 +6,4 @@ steps:
   - name: PACKAGE
     image: bash
     commands:
-      - nix develop --no-update-lock-file --command just release package
-  - name: PUBLISH
-    image: bash
-    environment:
-      GITHUB_TOKEN:
-        from_secret: GITHUB_TOKEN
-    commands:
-      - nix develop --no-update-lock-file --command just release publish
+      - nix develop --no-update-lock-file --command clot package "${CI_COMMIT_TAG#v}"

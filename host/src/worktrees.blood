@@ -80,7 +80,7 @@ priv fn add(name: str, base: str) needs { std.sys.Process, std.sys.FsSys, std.os
     std.os.symlink("../main/PLAN.md", "$path/PLAN.md") catch {
         std.os.Errno { code } => fail Error { message: "Cannot link PLAN.md: errno $code." },
     }
-    execute(path, "just", ["setup"])?
+    execute(path, "mkdir", ["-p", "bin", "tmp"])?
 }
 
 priv fn clean(path: str) needs { std.sys.Process } fails { Error, std.sys.IoError } {

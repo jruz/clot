@@ -12,6 +12,18 @@ priv enum Value {
     Err { message: str, at: u64 },
 }
 
+priv fn integer_order(lhs: Value, rhs: Value, greater: bool) -> Value {
+    let .Number(a) = lhs else { return .Unit }
+    let .Number(b) = rhs else { return .Unit }
+    let x = if a.text == "-0" { "0" } else { a.text.clone() }
+    let y = if b.text == "-0" { "0" } else { b.text.clone() }
+    if x == y { return .Bool(false) }
+    let negative = x.starts_with("-")
+    if negative != y.starts_with("-") { return .Bool(negative != greater) }
+    let smaller = if x.len() == y.len() { x < y } else { x.len() < y.len() }
+    .Bool((smaller != negative) != greater)
+}
+
 priv fn invalid(message: str, at: u64) -> Value {
     .Err { message: message.clone(), at }
 }

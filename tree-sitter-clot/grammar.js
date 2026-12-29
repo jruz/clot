@@ -42,7 +42,7 @@ module.exports = grammar({
     long_flag: _ => /--[a-zA-Z][a-zA-Z_0-9-]*/,
     short_flag: _ => /-[a-zA-Z]/,
     block: $ => seq('{', repeat($.binding), $._expression, '}'),
-    binding: $ => seq('let', field('name', $.identifier), '=', field('value', $._expression)),
+    binding: $ => seq('let', field('name', $.identifier), optional(seq(':', $.type_reference)), '=', field('value', $._expression)),
     test_declaration: $ => seq(
       'test', field('name', $.string), '{', repeat(choice($.binding, $.mock, $.assertion)), '}',
     ),
@@ -63,7 +63,7 @@ module.exports = grammar({
     ),
 
     _expression: $ => choice($._pipeline, $.comparison),
-    comparison: $ => seq($._pipeline, choice('==', '!=', 'is'), $._pipeline),
+    comparison: $ => seq($._pipeline, choice('==', '!=', '<', '>', 'is'), $._pipeline),
     _pipeline: $ => choice($._primary, $.pipeline, $.unwrap, $.access, $.call, $.command),
     pipeline: $ => seq($._pipeline, '|', $.stage),
     unwrap: $ => seq($._pipeline, '?'),

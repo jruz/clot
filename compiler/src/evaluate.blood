@@ -68,6 +68,11 @@ priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: 
         match expr.op {
             .Probe(index) => hits.flags[index].store(true, .Relaxed),
             .Bool(flag) => stack.push(.Bool(flag)),
+            .Order(greater) => {
+                let rhs = stack.pop()?
+                let lhs = stack.pop()?
+                stack.push(integer_order(lhs, rhs, greater))
+            },
             .Compare(negate) => {
                 let rhs = stack.pop()?
                 let lhs = stack.pop()?

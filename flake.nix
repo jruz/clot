@@ -90,7 +90,8 @@
         clang
         gh
         git
-        just
+        clot
+        llvmPackages.llvm
         jq
         openssl
         ripgrep

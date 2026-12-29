@@ -189,6 +189,12 @@ priv fn stage(mut p: Parser, mut m: Module, mut b: Block, input: str) -> str fai
 priv fn expression(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagnostic } {
     let lhs = pipeline_expr(mut p, mut m, mut b)?
     let t = peek(p)
+    if accept(mut p, "<") || accept(mut p, ">") {
+        require_type(t, lhs, "Int")?
+        let operand = peek(p)
+        require_type(operand, pipeline_expr(mut p, mut m, mut b)?, "Int")?
+        return instruction(mut b, t, "Bool", .Order(t.text == ">"))
+    }
     if !accept(mut p, "==") && !accept(mut p, "!=") { return lhs }
     let rhs = peek(p)
     require_type(rhs, pipeline_expr(mut p, mut m, mut b)?, lhs)?
@@ -214,8 +220,16 @@ priv fn pipeline_expr(mut p: Parser, mut m: Module, mut b: Block) -> str fails {
 
 priv fn binding(mut p: Parser, mut m: Module, mut b: Block) fails { Diagnostic } {
     let id = name(mut p)?
-    expect(mut p, "=")?
-    let ty = expression(mut p, mut m, mut b)?
+    let ty = if accept(mut p, ":") {
+        let annotation = type_ref(mut p)?
+        known_type(m, annotation, annotation.text)?
+        expect(mut p, "=")?
+        expected_expression(mut p, mut m, mut b, annotation.text)?
+        annotation.text.clone()
+    } else {
+        expect(mut p, "=")?
+        expression(mut p, mut m, mut b)?
+    }
     b.locals.insert(id.text.clone(), ty)
     let _ = instruction(mut b, id, "()", .Bind(id.text.clone()))
 }

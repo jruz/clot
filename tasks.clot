@@ -1,14 +1,31 @@
 extern blood
 extern env
 extern nix
+extern objdump
+extern jq
+extern fd
+extern ln
+extern printenv
+extern test
+extern cp
+extern rm
+extern awk
 
-fn compiler(args: List<String>) -> Result<String> {
-  let output = capture_in(args, "compiler", "")
+fn command(dir: String, args: List<String>) -> Result<String> {
+  let output = capture_in(args, dir, "")
   let log = [output.stdout, output.stderr] | join "" | trim
   match output.status == 0 {
     true => log,
     false => log | fail
   }
+}
+
+fn compiler(args: List<String>) -> Result<String> {
+  command("compiler", args)
+}
+
+pub fn fix() -> Result<String> {
+  compiler(["blood", "lint", "--fix"])
 }
 
 pub fn check() -> Result<String> {
@@ -36,6 +53,138 @@ pub fn test() -> Result<String> {
 }
 
 pub fn build_static() -> Result<String> {
-  let built = nix("build")
-  "result/bin/clot"
+  let setup = make_dir_all("tmp")?
+  let directory = make_dir_all("bin")?
+  let built = nix("build", "--no-update-lock-file", "--out-link", "tmp/release")
+  let installed = install_executable("tmp/release/bin/clot", "bin/clot-musl")?
+  "bin/clot-musl"
+}
+
+pub fn install() -> Result<String> {
+  let built = build()?
+  let home = exec(["printenv", "HOME"]) | trim
+  let cwd = exec(["env", "pwd", "-P"]) | trim
+  let dir = path_join(home, ".local/bin")
+  let dest = path_join(dir, "clot")
+  let ready = make_dir_all(dir)?
+  let link = capture(["test", "-L", dest])
+  let safe = match link.status == 0 {
+    true => "",
+    false => match path_exists(dest)? {
+      true => "Refusing to overwrite an existing executable" | fail,
+      false => ""
+    }
+  }
+  let linked = exec(["ln", "-sfnT", path_join(cwd, "bin/clot"), dest])
+  dest
+}
+
+fn grammar(args: List<String>) -> Result<String> {
+  command("tree-sitter-clot", args)
+}
+
+pub fn grammar_build() -> Result<String> {
+  grammar(["env", "tree-sitter", "generate", "--js-runtime", "native", "--abi", "15"])
+}
+
+pub fn grammar_check() -> Result<String> {
+  let generated = grammar_build()?
+  let files = exec(["fd", "--extension", "clot", ".", "examples", "scripts"]) | lines
+  let parsed = files | map { file => grammar(["env", "tree-sitter", "parse", "--quiet", path_join("..", file)])? }
+  let tasks = grammar(["env", "tree-sitter", "parse", "--quiet", "../tasks.clot"])?
+  let queries = ["highlights", "locals", "tags"] | map { name => grammar(["env", "tree-sitter", "query", ["queries/", name, ".scm"] | join "", "../examples/readiness.clot"])? }
+  "Grammar checks passed"
+}
+
+fn valid_version(version: String) -> Result<String> {
+  exec(["jq", "-en", "--arg", "v", version, "$v | test(\"^(0|[1-9][0-9]*)([.](0|[1-9][0-9]*)){2}$\")"])
+}
+
+pub fn verify_package(version: String) -> Result<String> {
+  let valid = valid_version(version)?
+  let asset = "clot-linux-x86_64"
+  let binary = path_join("target/dist", asset)
+  let headers = exec(["objdump", "--private-headers", binary])
+  let static = capture_in(["jq", "-Res", "test(\"file format elf64-x86-64\") and (test(\"^[[:space:]]*(INTERP|NEEDED)[[:space:]]\"; \"m\") | not)"], ".", headers)
+  match static.status == 0 {
+    false => "Expected a static x86-64 Linux binary" | fail,
+    true => verify_hash(binary, asset, version)?
+  }
+}
+
+fn verify_hash(binary: String, asset: String, version: String) -> Result<String> {
+  let hash = exec(["env", "nix", "hash", "file", "--type", "sha256", binary]) | trim
+  let schema = """. == [{version: $version, platforms: {"x86_64-linux": {asset: $asset, hash: $hash, runtimeLibraries: []}}}]"""
+  let verified = exec(["jq", "-es", "--arg", "version", version, "--arg", "hash", hash, "--arg", "asset", asset, schema, "target/dist/release.json"])
+  hash
+}
+
+pub fn package(version: String) -> Result<String> {
+  let valid = valid_version(version)?
+  let built = build_static()?
+  let packaged = env(built, "run", "scripts/artifact.clot", "--", "--version", version)
+  verify_package(version)
+}
+
+pub fn compiler_coverage() -> Result<String> {
+  let ready = make_dir_all("tmp")?
+  let clean = exec(["rm", "-rf", "tmp/profiles"])
+  let profiles = make_dir_all("tmp/profiles")?
+  let built = compiler(["blood", "build", "--pgo", "generate", "-o", "../tmp/instrumented"])?
+  let profile = "LLVM_PROFILE_FILE=tmp/profiles/%p.profraw"
+  let scripts = env(profile, "tmp/instrumented", "run", "scripts/test.clot")
+  let suites = ["examples/ip-info.clot", "examples/readiness.clot"] | map { file => env(profile, "tmp/instrumented", "test", file, "--coverage") }
+  let preview = env(profile, "tmp/instrumented", "--dry-run", "ci-check")
+  let merged = env("llvm-profdata", "merge", "tmp/profiles", "-o", "tmp/clot.profdata")
+  let counts = env("llvm-profdata", "show", "--all-functions", "--counts", "tmp/clot.profdata")
+  let report = """/^  blood[$]clot_clot[.]/ { own=1; next }
+    own && /Block counts:/ { total++; if ($0 ~ /[1-9]/) hit++; own=0 }
+    END { if (!total) exit 1; printf "Compiler functions exercised: %d/%d (%.1f%%)", hit, total, 100*hit/total }"""
+  let summary = capture_in(["awk", report], ".", counts)
+  match summary.status == 0 {
+    true => summary.stdout,
+    false => "Unable to read Clot function counters" | fail
+  }
+}
+
+pub fn ci_check() -> Result<String> {
+  let checked = check()? | print
+  let tested = test()? | print
+  let measured = compiler_coverage()? | print
+  let grammar_ok = grammar_check()? | print
+  package("0.0.0")
+}
+
+pub fn execution_bench() -> Result<String> {
+  let built = build()?
+  env("LC_ALL=C", "./bin/clot", "run", "scripts/execution.clot")
+}
+
+pub fn benchmark_prepare() -> Result<String> {
+  let built = build()?
+  let dir = make_dir_all("tmp")?
+  env("./bin/clot", "run", "scripts/programs.clot")
+}
+
+fn sandbox(script: String) -> Result<String> {
+  nix("develop", ".#bench", "--command", "sandbox", "./bin/clot", "run", script)
+}
+
+fn compare(script: String) -> Result<String> {
+  let ready = benchmark_prepare()?
+  let clean = exec(["rm", "-rf", "tmp/bench"])
+  let dirs = ["ocaml", "rust", "blood"] | map { lang => make_dir_all(path_join("tmp/bench", lang))? }
+  let ocaml = exec(["cp", "-R", "../ocaml/src", "tmp/bench/ocaml/"])
+  let rust = exec(["cp", "-R", "../rust/src", "../rust/Cargo.toml", "../rust/Cargo.lock", "tmp/bench/rust/"])
+  let blood_src = exec(["cp", "-R", "compiler", "tmp/bench/blood/"])
+  let compiled = sandbox("scripts/compilers.clot")? | print
+  sandbox(script)
+}
+
+pub fn compiler_compare() -> Result<String> {
+  compare("scripts/compare.clot")
+}
+
+pub fn execution_compare() -> Result<String> {
+  compare("scripts/compare-execution.clot")
 }

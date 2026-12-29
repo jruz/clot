@@ -163,6 +163,11 @@ priv fn inspect_block(mut plan: Inspection, graph: Linker, b: Block, move locals
                 if payload { items.push(stack.pop()?) }
                 .Variant { tag: tag.clone(), payload: items }
             },
+            .Order(greater) => {
+                let rhs = stack.pop()?
+                let lhs = stack.pop()?
+                integer_order(lhs, rhs, greater)
+            },
             .Compare(negate) => {
                 let rhs = stack.pop()?
                 let lhs = stack.pop()?
