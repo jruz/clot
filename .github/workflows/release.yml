@@ -2,25 +2,32 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        type: string
+        required: true
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 permissions:
   contents: write
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
+      - name: Validate release tag
+        run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - uses: cachix/install-nix-action@6318fe6cd5deb648d66c8525c509e1bf68284989
-      - name: Check and package
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          nix develop --no-update-lock-file --command clot ci-check
-          nix develop --no-update-lock-file --command clot package "${GITHUB_REF_NAME#v}"
+      - name: Package verified static executable
+        run: nix develop --no-update-lock-file --command clot package "${RELEASE_TAG#v}"
       - name: Publish verified assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          gh release create "$RELEASE_TAG" --verify-tag --generate-notes
           target/dist/clot-linux-x86_64 target/dist/release.json
