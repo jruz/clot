@@ -1,0 +1,45 @@
+namespace clot
+
+priv fn decode_lines(m: Module, text: str, ty: str, at: u64) -> Value {
+    let rows: Vec<Value> = []
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        let node = std.json.Value.parse(lines[i]) catch {
+            std.json.Bad { .. } => { return invalid("invalid JSON on line ${i+1}", at) },
+        }
+        let row = decode_value(m, node, ty, "line ${i+1}: $ty", at)
+        if row is .Err { .. } { return row }
+        rows.push(row)
+    }
+    .List(rows)
+}
+
+priv fn decode_csv(m: Module, text: str, ty: str, at: u64) -> Value {
+    let .Some(fields) = m.records.get_view(ty) else { return invalid("expected record: $ty", at) }
+    if text.contains("\"") { return invalid("quoted CSV fields are unsupported", at) }
+    let lines = text.lines()
+    if lines.is_empty() || lines[0].is_empty() { return invalid("expected CSV header", at) }
+    let header = lines[0].split(",")
+    let seen: Set<str> = Set.new()
+    for key in header {
+        if !fields.contains(key) { return invalid("unknown CSV column: $key", at) }
+        if !seen.insert(key.clone()) { return invalid("duplicate CSV column: $key", at) }
+    }
+    for key in fields.keys_view() {
+        if fields.get_view(key) is .Some(field) && !field.text.starts_with("Option<") && !seen.contains(key) {
+            return invalid("missing CSV column: $key", at)
+        }
+    }
+    let rows: Vec<Value> = []
+    for i in 1..lines.len() {
+        let cells = lines[i].split(",")
+        if cells.len() != header.len() { return invalid("expected ${header.len()} CSV columns on line ${i+1}", at) }
+        let values: Vec<std.json.Value> = []
+        for cell in cells { values.push(.Str(cell.clone())) }
+        let node: std.json.Value = .Object { keys: header.clone().items, values: values.items }
+        let row = decode_record(m, node, fields, "line ${i+1}: $ty", at)
+        if row is .Err { .. } { return row }
+        rows.push(row)
+    }
+    .List(rows)
+}

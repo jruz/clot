@@ -60,7 +60,7 @@ priv fn decode_record(m: Module, node: std.json.Value, fields: Map<str, Token>, 
             decode_value(m, child, ty.text, field, at)
         } else if ty.text.starts_with("Option<") {
             absent()
-        } else { return invalid("missing JSON field: $field", at) }
+        } else { return invalid("missing field: $field", at) }
         if value is .Err { .. } { return value }
         record.insert(key.clone(), value)
     }

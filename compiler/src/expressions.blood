@@ -143,12 +143,9 @@ priv fn stage(mut p: Parser, mut m: Module, mut b: Block, input: str) -> str fai
         return instruction(mut b, t, "Result<${t.text}>", .ParseIp)
     }
     if t.text == "from" {
-        expect(mut p, "json")?
-        if b.target.is_empty() { fail problem(t, "from json needs a declared result type") }
-        let seen: Set<str> = Set.new()
-        json_schema(m, t, b.target, mut seen)?
+        let format = input_format(m, name(mut p)?, b.target)?
         let schema = b.target.clone()
-        return instruction(mut b, t, "Result<$schema>", .Decode(schema))
+        return instruction(mut b, t, "Result<$schema>", .Decode { format, schema })
     }
     fail problem(t, "unknown function: ${t.text}")
 }

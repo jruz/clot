@@ -110,9 +110,9 @@ priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, effects: Effe
                 let input = stack.pop()?
                 if valid_ip(as_text(input, at)?) { stack.push(input) } else { stack.push(invalid("invalid IPv4 address", at)) }
             },
-            .Decode(schema) => {
+            .Decode { format, schema } => {
                 let input = stack.pop()?
-                stack.push(decode_json(m, as_text(input, at)?, schema, at))
+                stack.push(decode_input(m, format, as_text(input, at)?, schema, at))
             },
             .Encode => {
                 let value = stack.pop()?

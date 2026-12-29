@@ -24,7 +24,7 @@ priv fn system_inputs(args: Vec<str>) -> Option<SystemInputs> needs { std.sys.En
     .Some(inputs)
 }
 
-priv enum SystemOp { ReadFile, WriteFile, Join, Parent, Env, Cli { schema: str } }
+priv enum SystemOp { ReadFile, WriteFile, Join, Parent, Env, EnvConfig { schema: str }, Cli { schema: str } }
 
 priv fn system_builtin(id: str) -> Option<SystemOp> {
     match id {
@@ -33,6 +33,7 @@ priv fn system_builtin(id: str) -> Option<SystemOp> {
         "path_join" => .Some(.Join),
         "path_parent" => .Some(.Parent),
         "env" => .Some(.Env),
+        "env_config" => .Some(.EnvConfig("")),
         "cli" => .Some(.Cli("")),
         _ => .None,
     }
@@ -40,9 +41,13 @@ priv fn system_builtin(id: str) -> Option<SystemOp> {
 
 priv fn system_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token, op: SystemOp) -> str fails { Diagnostic } {
     expect(mut p, "(")?
-    if op is .Cli(_) {
+    if op is .Cli(_) || op is .EnvConfig(_) {
         let schema = name(mut p)?
         expect(mut p, ")")?
+        if op is .EnvConfig(_) {
+            flat_schema(m, t, schema.text)?
+            return instruction(mut b, t, "Result<${schema.text}>", .System(.EnvConfig(schema.text.clone())))
+        }
         check_cli(m, schema)?
         return instruction(mut b, t, "Result<${schema.text}>", .System(.Cli(schema.text.clone())))
     }
@@ -61,6 +66,7 @@ priv fn system_value(m: Module, op: SystemOp, mut stack: Vec<Value>, effects: Ef
         fail Diagnostic { at, message: "file access disabled in tests" }
     }
     match op {
+        .EnvConfig(schema) => decode_env(m, schema, effects.system, at),
         .Cli(schema) => parse_cli(m, m.records.get(schema)?, effects.system.args, at),
         .Join => {
             let child = as_text(stack.pop()?, at)?
@@ -96,6 +102,20 @@ priv fn system_value(m: Module, op: SystemOp, mut stack: Vec<Value>, effects: Ef
             .Unit
         },
     }
+}
+
+priv fn decode_env(m: Module, ty: str, inputs: SystemInputs, at: u64) -> Value {
+    let .Some(fields) = m.records.get_view(ty) else { return invalid("expected record: $ty", at) }
+    let keys: Vec<str> = []
+    let values: Vec<std.json.Value> = []
+    for key in fields.keys_view() {
+        let .Some(entry) = inputs.env.lookup(key) else { return invalid("environment access denied; pass --allow-env $key", at) }
+        if entry is .Some(value) {
+            keys.push(key.clone())
+            values.push(.Str(value.clone()))
+        }
+    }
+    decode_record(m, .Object { keys: keys.items, values: values.items }, fields, "environment", at)
 }
 
 priv fn check_cli(m: Module, schema: Token) fails { Diagnostic } {
