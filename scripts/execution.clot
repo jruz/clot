@@ -1,0 +1,23 @@
+type Timing { command: String, median: Number }
+type Hyperfine { results: List<Timing> }
+type Memory { strategy: String, peak_kib: Int }
+
+fn timings() -> Result<Hyperfine> {
+  read_file("tmp/execution.json")? | from json
+}
+
+fn measurements() -> Result<List<Memory>> {
+  read_line() | from json
+}
+
+fn main() {
+  let report = timings()?
+  let memory = measurements()?
+  report.results
+    | map { timing => {
+      strategy: timing.command
+      median_s: timing.median
+      peak_kib: memory | filter { row => row.strategy == timing.command } | first?.peak_kib
+    } }
+    | to json
+}
