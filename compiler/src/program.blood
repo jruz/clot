@@ -5,7 +5,7 @@ priv struct Parameter { id: Token, ty: Token }
 priv struct Signature { id: Token, params: Vec<Parameter>, output: Option<Token>, result: str, start: u64 }
 priv struct Module {
     externs: Vec<str> = [],
-    types: Vec<str> = ["String"],
+    types: Vec<str> = ["String", "Bool"],
     newtypes: Map<str, Validation> = Map.new(),
     records: Map<str, Map<str, Token>> = Map.new(),
     variants: Map<str, Variant> = Map.new(),
@@ -21,6 +21,8 @@ priv enum Op {
     Call { id: str }, Match { arms: Vec<Branch> }, Unwrap,
     External { command: Command }, Decode { schema: str }, Encode,
     System { builtin: SystemOp },
+    List { count: u64 }, Transform { closure: Closure }, TextStage { stage: TextStage },
+    Bool { value: bool }, Compare { negate: bool },
     Read, Print, ParseIp, Lines, Words, First, Last, Equal, IsErr,
 }
 priv struct Expr { at: u64, ty: str, op: Op }

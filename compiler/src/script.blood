@@ -175,7 +175,7 @@ priv fn routine(mut p: Parser, mut m: Module, move f: Signature) fails { Diagnos
         m.signatures.insert(f.id.text.clone(), f.clone())
     } else {
         if b.fallible && !f.result.starts_with("Result<") { fail problem(t, "function must return Result") }
-        if f.result != "Result<$actual>" { require_type(t, actual, f.result)? }
+        if f.result != "Result<$actual>" { require_output(b, f.result)? }
     }
     m.routines.insert(f.id.text.clone(), b)
 }

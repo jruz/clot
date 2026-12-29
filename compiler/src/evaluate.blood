@@ -3,7 +3,7 @@ namespace clot
 priv struct Raised { value: Value }
 
 priv fn evaluate(m: Module, b: Block, move locals: Map<str, Value>, effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { Diagnostic } {
-    eval_ops(m, b, move locals, effects, depth) catch {
+    eval_ops(m, b, mut locals, effects, depth) catch {
         Raised { value } => value,
         NotFound { .. } => { fail Diagnostic { at: 0, message: "missing operand" } },
         _ => ?,
@@ -33,16 +33,34 @@ priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Valu
                 scope.insert(arm.binding.clone(), payload.get(0)?)
             } else { scope.insert(arm.binding.clone(), input.clone()) }
         }
-        return eval_ops(m, arm.body, move scope, effects, depth)?
+        return eval_ops(m, arm.body, mut scope, effects, depth)?
     }
     fail Diagnostic { at, message: "no matching pattern" }
 }
 
-priv fn eval_ops(m: Module, b: Block, move locals: Map<str, Value>, effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { Raised, Diagnostic, NotFound } {
+priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { Raised, Diagnostic, NotFound } {
     let stack: Vec<Value> = []
     for expr in b.ops {
         let at = expr.at
         match expr.op {
+            .Bool(flag) => stack.push(.Bool(flag)),
+            .Compare(negate) => {
+                let rhs = stack.pop()?
+                let lhs = stack.pop()?
+                stack.push(.Bool((lhs == rhs) != negate))
+            },
+            .List(count) => {
+                let list = collect_list(mut stack, count)?
+                stack.push(list)
+            },
+            .Transform(closure) => {
+                let input = stack.pop()?
+                stack.push(apply_transform(m, closure, input, locals, effects, depth)?)
+            },
+            .TextStage(op) => {
+                let result = apply_text(op, mut stack, at)?
+                stack.push(result)
+            },
             .Literal(s) => stack.push(.Text(s.clone())),
             .Load(id) => stack.push(locals.get(id)?),
             .Bind(id) => locals.insert(id.clone(), stack.pop()?),

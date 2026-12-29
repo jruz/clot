@@ -1,0 +1,37 @@
+namespace clot
+
+priv struct Closure { parameter: Parameter, body: Block, filter: bool }
+
+priv fn transform(mut p: Parser, mut m: Module, mut b: Block, t: Token, input: str) -> str fails { Diagnostic } {
+    let element = list_element(t, input)?
+    expect(mut p, "{")?
+    let id = name(mut p)?
+    let ty = if accept(mut p, ":") { type_ref(mut p)? } else { Token { at: id.at, text: element.clone() } }
+    require_type(ty, ty.text, element)?
+    expect(mut p, "=>")?
+    let body = Block { locals: b.locals.clone() }
+    body.locals.insert(id.text.clone(), element)
+    let output = expression(mut p, mut m, mut body)?
+    expect(mut p, "}")?
+    let filter = t.text == "filter"
+    if filter { require_output(body, "Bool")? }
+    if body.fallible { b.fallible = true }
+    let closure = Closure { parameter: Parameter { id, ty }, body, filter }
+    instruction(mut b, t, if filter { input.clone() } else { "List<$output>" }, .Transform(closure))
+}
+
+priv fn apply_transform(m: Module, closure: Closure, input: Value, locals: Map<str, Value>, effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { Diagnostic, Raised, NotFound } {
+    let at = closure.parameter.id.at
+    let .List(items) = input else { fail Diagnostic { at, message: "expected list" } }
+    let output: Vec<Value> = []
+    let scope = locals.clone()
+    for item in items {
+        scope.insert(closure.parameter.id.text.clone(), item.clone())
+        let result = eval_ops(m, closure.body, mut scope, effects, depth)?
+        if !closure.filter { output.push(result) } else {
+            let .Bool(keep) = result else { fail Diagnostic { at, message: "expected Bool" } }
+            if keep { output.push(item.clone()) }
+        }
+    }
+    .List(output)
+}

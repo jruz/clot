@@ -5,6 +5,11 @@ priv fn instruction(mut b: Block, t: Token, ty: str, move op: Op) -> str {
     ty.clone()
 }
 
+priv fn require_output(b: Block, expected: str) fails { Diagnostic } {
+    let result = b.ops[b.ops.len()-1]
+    require_type(Token { at: result.at, text: result.ty.clone() }, result.ty, expected)?
+}
+
 priv fn record(mut p: Parser, mut m: Module, mut b: Block, t: Token, owner: str) -> str fails { Diagnostic } {
     expect(mut p, "{")?
     let schema: Map<str, Token> = Map.new()
@@ -13,8 +18,13 @@ priv fn record(mut p: Parser, mut m: Module, mut b: Block, t: Token, owner: str)
         let id = name(mut p)?
         if schema.contains(id.text) { fail problem(id, "duplicate field") }
         expect(mut p, ":")?
-        let ty = expression(mut p, mut m, mut b)?
-        if !owner.is_empty() { require_type(id, ty, field_type(m, id, owner)?)? }
+        let ty = if owner.is_empty() {
+            expression(mut p, mut m, mut b)?
+        } else {
+            let expected = field_type(m, id, owner)?
+            expected_expression(mut p, mut m, mut b, expected)?
+            expected
+        }
         schema.insert(id.text.clone(), Token { at: id.at, text: ty })
         fields.push(id.text.clone())
         let _ = accept(mut p, ",")
@@ -52,8 +62,7 @@ priv fn call_expr(mut p: Parser, mut m: Module, mut b: Block, f: Signature, t: T
     expect(mut p, "(")?
     for i in 0..f.params.len() {
         if i > 0 { expect(mut p, ",")? }
-        let arg = peek(p)
-        require_type(arg, expression(mut p, mut m, mut b)?, f.params[i].ty.text)?
+        expected_expression(mut p, mut m, mut b, f.params[i].ty.text)?
     }
     expect(mut p, ")")?
     if f.result.is_empty() { fail problem(t, "forward call needs a declared return type") }
@@ -62,6 +71,8 @@ priv fn call_expr(mut p: Parser, mut m: Module, mut b: Block, f: Signature, t: T
 
 priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagnostic } {
     let t = peek(p)
+    if accept(mut p, "[") { return list_literal(mut p, mut m, mut b, t)? }
+    if accept(mut p, "true") || accept(mut p, "false") { return instruction(mut b, t, "Bool", .Bool(t.text == "true")) }
     if t.text.starts_with("\"") {
         return instruction(mut b, t, "String", .Literal(literal(mut p)?))
     }
@@ -92,7 +103,7 @@ priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagn
     if m.variants.lookup(t.text) is .Some(v) {
         if v.payload is .Some(ty) {
             expect(mut p, "(")?
-            require_type(t, expression(mut p, mut m, mut b)?, ty.text)?
+            expected_expression(mut p, mut m, mut b, ty.text)?
             expect(mut p, ")")?
         }
         return instruction(mut b, t, v.owner, .Variant { tag: t.text.clone(), payload: v.payload.is_some() })
@@ -104,16 +115,17 @@ priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagn
     fail problem(t, "unknown binding or undeclared command: ${t.text}")
 }
 
-priv fn stage(mut p: Parser, m: Module, mut b: Block, input: str) -> str fails { Diagnostic } {
+priv fn stage(mut p: Parser, mut m: Module, mut b: Block, input: str) -> str fails { Diagnostic } {
     let t = name(mut p)?
     if m.signatures.get_view(t.text) is .Some(f) {
         if f.params.len() != 1 || f.result.is_empty() { fail problem(t, "expected unary function with known result") }
         require_type(t, input, f.params[0].ty.text)?
         return instruction(mut b, t, f.result, .Call(t.text.clone()))
     }
+    if t.text == "map" || t.text == "filter" { return transform(mut p, mut m, mut b, t, input)? }
     if t.text == "first" || t.text == "last" {
-        require_type(t, input, "List<String>")?
-        return instruction(mut b, t, "Result<String>", if t.text == "first" { .First } else { .Last })
+        let element = list_element(t, input)?
+        return instruction(mut b, t, "Result<$element>", if t.text == "first" { .First } else { .Last })
     }
     if t.text == "to" {
         expect(mut p, "json")?
@@ -121,6 +133,7 @@ priv fn stage(mut p: Parser, m: Module, mut b: Block, input: str) -> str fails {
         json_schema(m, t, input, mut seen)?
         return instruction(mut b, t, "String", .Encode)
     }
+    if text_stage(t.text) is .Some(op) { return text_transform(mut p, mut m, mut b, t, input, op)? }
     require_type(t, input, "String")?
     if t.text == "lines" { return instruction(mut b, t, "List<String>", .Lines) }
     if t.text == "words" { return instruction(mut b, t, "List<String>", .Words) }
@@ -141,6 +154,15 @@ priv fn stage(mut p: Parser, m: Module, mut b: Block, input: str) -> str fails {
 }
 
 priv fn expression(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagnostic } {
+    let lhs = pipeline_expr(mut p, mut m, mut b)?
+    let t = peek(p)
+    if !accept(mut p, "==") && !accept(mut p, "!=") { return lhs }
+    let rhs = peek(p)
+    require_type(rhs, pipeline_expr(mut p, mut m, mut b)?, lhs)?
+    instruction(mut b, t, "Bool", .Compare(t.text == "!="))
+}
+
+priv fn pipeline_expr(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagnostic } {
     let ty = primary(mut p, mut m, mut b)?
     loop {
         let t = peek(p)
@@ -152,7 +174,7 @@ priv fn expression(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Di
             let field = name(mut p)?
             ty = instruction(mut b, field, field_type(m, field, ty)?, .Field(field.text.clone()))
         } else if accept(mut p, "|") {
-            ty = stage(mut p, m, mut b, ty)?
+            ty = stage(mut p, mut m, mut b, ty)?
         } else { return ty }
     }
 }
@@ -204,14 +226,14 @@ priv fn test_case(mut p: Parser, mut m: Module) -> Case fails { Diagnostic } {
         } else {
             let t = peek(p)
             expect(mut p, "assert")?
-            let ty = expression(mut p, mut m, mut block)?
+            let ty = pipeline_expr(mut p, mut m, mut block)?
             if accept(mut p, "is") {
                 expect(mut p, "Err")?
                 if !ty.starts_with("Result<") { fail problem(t, "expected Result") }
                 let _ = instruction(mut block, t, "()", .IsErr)
             } else {
                 expect(mut p, "==")?
-                require_type(t, expression(mut p, mut m, mut block)?, ty)?
+                expected_expression(mut p, mut m, mut block, ty)?
                 let _ = instruction(mut block, t, "()", .Equal)
             }
         }

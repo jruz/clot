@@ -3,6 +3,7 @@ namespace clot
 @derive(std.Eq)
 priv enum Value {
     Unit,
+    Bool { value: bool },
     Text { text: str },
     Record { fields: Map<str, Value> },
     Variant { tag: str, payload: Vec<Value> },
@@ -17,6 +18,7 @@ priv fn invalid(message: str, at: u64) -> Value {
 priv fn display(value: Value) -> str {
     match value {
         .Unit => "()",
+        .Bool(flag) => if flag { "true" } else { "false" },
         .Text(text) => text.clone(),
         .Err { message, .. } => "Err($message)",
         .Record(fields) => {

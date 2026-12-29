@@ -1,0 +1,43 @@
+namespace clot
+
+priv fn list_element(t: Token, ty: str) -> str fails { Diagnostic } {
+    if !ty.starts_with("List<") { fail problem(t, "expected List<T>, found $ty") }
+    ty[5..ty.len()-1].clone()
+}
+
+priv fn expected_expression(mut p: Parser, mut m: Module, mut b: Block, expected: str) fails { Diagnostic } {
+    let target = b.target.clone()
+    b.target = expected.clone()
+    let _ = expression(mut p, mut m, mut b)?
+    require_output(b, expected)?
+    b.target = target
+}
+
+priv fn list_literal(mut p: Parser, mut m: Module, mut b: Block, start: Token) -> str fails { Diagnostic } {
+    let target = b.target.clone()
+    b.target = if target.starts_with("List<") { list_element(start, target)? } else { "" }
+    let element = ""
+    let count: u64 = 0
+    while !accept(mut p, "]") {
+        if count == 0 { element = expression(mut p, mut m, mut b)? } else {
+            expected_expression(mut p, mut m, mut b, element)?
+        }
+        count += 1
+        if !accept(mut p, ",") {
+            expect(mut p, "]")?
+            break
+        }
+    }
+    if count == 0 {
+        if b.target.is_empty() { fail problem(start, "cannot infer empty list element type") }
+        element = b.target.clone()
+    }
+    b.target = target
+    instruction(mut b, start, "List<$element>", .List(count))
+}
+
+priv fn collect_list(mut stack: Vec<Value>, count: u64) -> Value fails { NotFound } {
+    let items = stack.slice(stack.len()-count, stack.len())
+    for _ in 0..count { let _ = stack.pop()? }
+    .List(items)
+}

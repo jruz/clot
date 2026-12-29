@@ -1,0 +1,63 @@
+namespace clot
+
+@derive(Copy)
+priv enum TextStage { Trim, Split, Join, Contains, StartsWith, EndsWith, Replace }
+
+priv fn text_stage(id: str) -> Option<TextStage> {
+    match id {
+        "trim" => .Some(.Trim),
+        "split" => .Some(.Split),
+        "join" => .Some(.Join),
+        "contains" => .Some(.Contains),
+        "starts_with" => .Some(.StartsWith),
+        "ends_with" => .Some(.EndsWith),
+        "replace" => .Some(.Replace),
+        _ => .None,
+    }
+}
+
+priv fn text_transform(mut p: Parser, mut m: Module, mut b: Block, t: Token, input: str, op: TextStage) -> str fails { Diagnostic } {
+    require_type(t, input, if op is .Join { "List<String>" } else { "String" })?
+    let count: u64 = match op { .Trim => 0, .Replace => 2, _ => 1 }
+    let parens = accept(mut p, "(")
+    for i in 0..count {
+        if parens && i > 0 { expect(mut p, ",")? }
+        let arg = peek(p)
+        let ty = if parens { expression(mut p, mut m, mut b)? } else { primary(mut p, mut m, mut b)? }
+        require_type(arg, ty, "String")?
+    }
+    if parens { expect(mut p, ")")? }
+    let output = match op {
+        .Trim | .Join | .Replace => "String",
+        .Split => "List<String>",
+        .Contains | .StartsWith | .EndsWith => "Bool",
+    }
+    instruction(mut b, t, output, .TextStage(op))
+}
+
+priv fn apply_text(op: TextStage, mut stack: Vec<Value>, at: u64) -> Value fails { Diagnostic, NotFound } {
+    let last = as_text(stack.pop()?, at)?
+    match op {
+        .Trim => .Text(last.trim()),
+        .Join => {
+            let .List(items) = stack.pop()? else { fail Diagnostic { at, message: "expected list" } }
+            let parts: Vec<str> = []
+            for item in items { parts.push(as_text(item, at)?) }
+            .Text(std.text.join(parts, last))
+        },
+        .Contains => .Bool(as_text(stack.pop()?, at)?.contains(last)),
+        .StartsWith => .Bool(as_text(stack.pop()?, at)?.starts_with(last)),
+        .EndsWith => .Bool(as_text(stack.pop()?, at)?.ends_with(last)),
+        .Split => {
+            let input = as_text(stack.pop()?, at)?
+            let items: Vec<Value> = []
+            for item in input.split(last) { items.push(.Text(item.clone())) }
+            .List(items)
+        },
+        .Replace => {
+            let pattern = as_text(stack.pop()?, at)?
+            let input = as_text(stack.pop()?, at)?
+            .Text(input.replace(pattern, last))
+        },
+    }
+}
