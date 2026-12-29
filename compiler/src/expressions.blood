@@ -169,7 +169,10 @@ priv fn stage(mut p: Parser, mut m: Module, mut b: Block, input: str) -> str fai
     require_type(t, input, "String")?
     if t.text == "lines" { return instruction(mut b, t, "List<String>", .Lines) }
     if t.text == "words" { return instruction(mut b, t, "List<String>", .Words) }
-    if t.text == "fail" { return instruction(mut b, t, "String", .Fail) }
+    if t.text == "fail" {
+        b.fallible = true
+        return instruction(mut b, t, "String", .Fail)
+    }
     if t.text == "print" { return instruction(mut b, t, "()", .Print) }
     if m.newtypes.get_view(t.text) is .Some(.IPv4) {
         sequence(mut p, [".", "parse"])?
@@ -245,10 +248,19 @@ priv fn test_case(mut p: Parser, mut m: Module) -> Case fails { Diagnostic } {
     expect(mut p, "{")?
     let block = Block {}
     let http: Map<str, HttpReply> = Map.new()
+    let overrides = Substitutions {}
     let mocks: Map<str, std.sys.Output> = Map.new()
     while !accept(mut p, "}") {
         if accept(mut p, "mock") {
             let id = name(mut p)?
+            if m.imports.contains(id.text) {
+                module_mock(mut p, mut m, mut block, id, mut overrides)?
+                continue
+            }
+            if peek(p).text == "(" {
+                function_mock(mut p, mut m, mut block, id)?
+                continue
+            }
             if http_builtin(id.text) is .Some(method) && !m.externs.contains(id.text) {
                 let key = http_key(method, literal(mut p)?)
                 if http.contains(key) { fail problem(id, "duplicate HTTP mock") }
@@ -262,6 +274,11 @@ priv fn test_case(mut p: Parser, mut m: Module) -> Case fails { Diagnostic } {
         } else {
             let t = peek(p)
             expect(mut p, "assert")?
+            if peek(p).text == "called" && p.tokens[p.index+1].text != "(" {
+                p.index += 1
+                call_assertion(mut p, mut m, mut block)?
+                continue
+            }
             let ty = pipeline_expr(mut p, mut m, mut block)?
             if accept(mut p, "is") {
                 expect(mut p, "Err")?
@@ -274,5 +291,5 @@ priv fn test_case(mut p: Parser, mut m: Module) -> Case fails { Diagnostic } {
             }
         }
     }
-    Case { title, mocks, http, block }
+    Case { title, mocks, http, block, overrides }
 }

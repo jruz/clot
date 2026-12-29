@@ -23,6 +23,9 @@ priv fn process_type(mut m: Module) {
 
 priv struct Effects {
     testing: bool,
+    overrides: Substitutions = Substitutions {},
+    rules: Vec<FunctionMock> = [],
+    calls: Vec<Invocation> = [],
     timeout_ns: u64 = 0,
     system: SystemInputs,
     allowed: Vec<str> = [],

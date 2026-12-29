@@ -24,8 +24,8 @@ priv fn run_tests(tests: Module, sources: Vec<SourceFile>, allowed: Vec<str>) ->
 }
 
 priv fn run_case(m: Module, item: Case, allowed: Vec<str>, cpu_count: u64) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
-    let effects = Effects { testing: true, system: SystemInputs { cpu_count }, allowed: allowed.clone(), mocks: item.mocks.clone(), http: item.http.clone() }
-    let result = evaluate(m, item.block, Map.new(), effects, 0)?
+    let effects = Effects { testing: true, overrides: item.overrides.clone(), system: SystemInputs { cpu_count }, allowed: allowed.clone(), mocks: item.mocks.clone(), http: item.http.clone() }
+    let result = evaluate(m, item.block, Map.new(), mut effects, 0)?
     check_result(result)?
 }
 
@@ -35,7 +35,8 @@ priv fn check_result(value: Value) fails { Diagnostic } {
 
 priv fn run_main(m: Module, end: u64, inputs: SystemInputs) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
     let .Some(entry) = m.routines.get_view("main") else { fail Diagnostic { at: end, message: "missing main" } }
-    let result = evaluate(m, entry, Map.new(), Effects { testing: false, system: inputs.clone() }, 0)?
+    let effects = Effects { testing: false, system: inputs.clone() }
+    let result = evaluate(m, entry, Map.new(), mut effects, 0)?
     check_result(result)?
     if !(result is .Unit) { print_value(display(result), 0)? }
 }

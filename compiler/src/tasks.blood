@@ -2,6 +2,7 @@ namespace clot
 
 @derive(Copy)
 priv struct TaskOptions { limit_at: u64, timeout_ns: u64, settled: bool }
+priv struct JobResult { value: Value, calls: Vec<Invocation> }
 priv enum JobFailure { Invalid { diagnostic: Diagnostic }, Failed { value: Value } }
 
 priv fn task_options(mut p: Parser, mut m: Module, mut b: Block, t: Token) -> Option<TaskOptions> fails { Diagnostic } {
@@ -27,24 +28,34 @@ priv fn job_count(value: Value, at: u64) -> u64 fails { Diagnostic } {
     jobs
 }
 
-priv fn parallel_map(jobs: u64, m: Module, closure: Closure, items: Vec<Value>, locals: Map<str, Value>, effects: Effects, depth: u64, options: TaskOptions) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, Raised } {
+priv fn parallel_map(jobs: u64, m: Module, closure: Closure, items: Vec<Value>, locals: Map<str, Value>, mut effects: Effects, depth: u64, options: TaskOptions) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, Raised } {
+    let previous = std.mem.take(mut effects.calls)
     let context = effects.clone()
+    effects.calls = previous
     if context.timeout_ns == 0 || options.timeout_ns < context.timeout_ns { context.timeout_ns = options.timeout_ns }
-    let results = std.tasks.all_n<Value, JobFailure>(items.len(), jobs) { i =>
+    let results = std.tasks.all_n<JobResult, JobFailure>(items.len(), jobs) { i =>
+        let job = context.clone()
         let bindings = locals.clone()
         bindings.insert(closure.parameter.id.text.clone(), items[i].clone())
-        let result = evaluate(m, closure.body, move bindings, context, depth) catch {
+        let result = evaluate(m, closure.body, move bindings, mut job, depth) catch {
             Diagnostic { at, message } => { return .Err(.Invalid(Diagnostic { at, message: "job $i: $message" })) },
         }
         if result is .Err { at, message } {
             let error = invalid("job $i: $message", at)
-            if options.settled { return .Ok(error) }
+            if options.settled { return .Ok(JobResult { value: error, calls: job.calls }) }
             return .Err(.Failed(error))
         }
-        .Ok(result)
+        .Ok(JobResult { value: result, calls: job.calls })
     }
     match results {
-        .Ok(values) => .List(values),
+        .Ok(values) => {
+            let output: Vec<Value> = []
+            for job in values {
+                for invocation in job.calls { effects.calls.push(invocation.clone()) }
+                output.push(job.value.clone())
+            }
+            .List(output)
+        },
         .Err(.Invalid(diagnostic)) => { fail diagnostic },
         .Err(.Failed(value)) => { fail Raised { value } },
     }

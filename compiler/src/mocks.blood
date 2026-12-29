@@ -1,0 +1,92 @@
+namespace clot
+
+priv struct CallPattern { id: str, wildcards: Vec<bool> }
+priv struct Invocation { id: str, args: Vec<Value> }
+priv struct FunctionMock { pattern: CallPattern, expected: Vec<Value>, body: Block, locals: Map<str, Value> }
+
+priv fn mock_signature(m: Module, id: Token) -> Signature fails { Diagnostic } {
+    let .Some(f) = m.signatures.lookup(id.text) else { fail problem(id, "unknown function: ${id.text}") }
+    f
+}
+
+priv fn mock_target(mut p: Parser, mut m: Module, mut b: Block, f: Signature) -> CallPattern fails { Diagnostic } {
+    let wildcards: Vec<bool> = []
+    expect(mut p, "(")?
+    for i in 0..f.params.len() {
+        if i > 0 { expect(mut p, ",")? }
+        let wildcard = accept(mut p, "_")
+        wildcards.push(wildcard)
+        if !wildcard { expected_expression(mut p, mut m, mut b, f.params[i].ty.text)? }
+    }
+    expect(mut p, ")")?
+    CallPattern { id: f.id.text.clone(), wildcards }
+}
+
+priv fn function_mock(mut p: Parser, mut m: Module, mut b: Block, id: Token) fails { Diagnostic } {
+    let f = mock_signature(m, id)?
+    let pattern = mock_target(mut p, mut m, mut b, f)?
+    expect(mut p, "=>")?
+    let result = f.result.clone()
+    let fallible = result.starts_with("Result<")
+    let body = Block { locals: b.locals.clone(), target: if fallible { inner_type(result) } else { result.clone() } }
+    let t = peek(p)
+    let actual = expression(mut p, mut m, mut body)?
+    if body.fallible && !fallible { fail problem(t, "mock must return $result without failure") }
+    if result != "Result<$actual>" { require_output(body, result)? }
+    let _ = instruction(mut b, id, "()", .Mock { pattern, body })
+}
+
+priv fn call_assertion(mut p: Parser, mut m: Module, mut b: Block) fails { Diagnostic } {
+    let id = name(mut p)?
+    let f = mock_signature(m, id)?
+    let pattern = mock_target(mut p, mut m, mut b, f)?
+    let count: Option<u64> = .None
+    if accept(mut p, "==") {
+        let t = peek(p)
+        let n = std.num.parse_u64(t.text) catch { _ => { fail problem(t, "expected call count") } }
+        p.index += 1
+        count = .Some(n)
+    }
+    let _ = instruction(mut b, id, "()", .Called { pattern, count })
+}
+
+priv fn expected_args(pattern: CallPattern, mut stack: Vec<Value>) -> Vec<Value> fails { NotFound } {
+    let args: Vec<Value> = []
+    for wildcard in pattern.wildcards {
+        if !wildcard { args.push(stack.pop()?) }
+    }
+    args.reverse()
+    args
+}
+
+priv fn matches_call(pattern: CallPattern, expected: Vec<Value>, invocation: Invocation) -> bool {
+    if pattern.id != invocation.id { return false }
+    let index: u64 = 0
+    for i in 0..pattern.wildcards.len() {
+        if pattern.wildcards[i] { continue }
+        if expected[index] != invocation.args[i] { return false }
+        index += 1
+    }
+    true
+}
+
+priv fn mock_for(effects: Effects, invocation: Invocation, at: u64) -> Option<FunctionMock> fails { Diagnostic } {
+    let mocked = false
+    for rule in effects.rules {
+        if rule.pattern.id != invocation.id { continue }
+        mocked = true
+        if matches_call(rule.pattern, rule.expected, invocation) { return .Some(rule.clone()) }
+    }
+    if mocked { fail Diagnostic { at, message: "no matching mock for ${invocation.id}" } }
+    .None
+}
+
+priv fn assert_called(calls: Vec<Invocation>, pattern: CallPattern, expected: Vec<Value>, count: Option<u64>, at: u64) fails { Diagnostic } {
+    let actual: u64 = 0
+    for invocation in calls {
+        if matches_call(pattern, expected, invocation) { actual += 1 }
+    }
+    if count is .Some(n) {
+        if actual != n { fail Diagnostic { at, message: "expected $n matching calls to ${pattern.id}, found $actual" } }
+    } else if actual == 0 { fail Diagnostic { at, message: "expected a matching call to ${pattern.id}" } }
+}

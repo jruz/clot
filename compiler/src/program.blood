@@ -4,6 +4,7 @@ priv struct Variant { owner: str, payload: Option<Token> }
 priv struct Parameter { id: Token, ty: Token }
 priv struct Signature { id: Token, params: Vec<Parameter>, output: Option<Token>, result: str, start: u64 }
 priv struct Module {
+    imports: Map<str, Map<str, str>> = Map.new(),
     externs: Vec<str> = [],
     commands: Vec<CommandScope> = [],
     types: Vec<str> = ["String", "Bool", "Int", "Number"],
@@ -14,11 +15,12 @@ priv struct Module {
     routines: Map<str, Block> = Map.new(),
     cases: Vec<Case> = [],
 }
-priv struct Case { title: str, mocks: Map<str, std.sys.Output>, http: Map<str, HttpReply>, block: Block }
+priv struct Case { overrides: Substitutions = Substitutions {}, title: str, mocks: Map<str, std.sys.Output>, http: Map<str, HttpReply>, block: Block }
 
 priv enum Op {
     Literal { text: str }, Load { id: str }, Bind { id: str }, Field { id: str },
     Variant { tag: str, payload: bool }, Record { fields: Vec<str> },
+    Mock { pattern: CallPattern, body: Block }, Called { pattern: CallPattern, count: Option<u64> },
     Call { id: str }, Match { arms: Vec<Branch> }, Unwrap,
     Argv { mode: ProcessMode }, External { command: Command }, Decode { format: InputFormat, schema: str }, Encode,
     Http { request: HttpOp },

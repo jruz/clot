@@ -29,18 +29,18 @@ priv fn transform(mut p: Parser, mut m: Module, mut b: Block, t: Token, input: s
     instruction(mut b, t, if filter { input.clone() } else { "List<$output>" }, .Transform(closure))
 }
 
-priv fn apply_transform(m: Module, closure: Closure, mut stack: Vec<Value>, locals: Map<str, Value>, effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, Raised, NotFound } {
+priv fn apply_transform(m: Module, closure: Closure, mut stack: Vec<Value>, locals: Map<str, Value>, mut effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, Raised, NotFound } {
     let at = closure.parameter.id.at
     let jobs = if closure.tasks is .Some(options) { job_count(stack.pop()?, options.limit_at)? } else { 1 }
     let .List(items) = stack.pop()? else { fail Diagnostic { at, message: "expected list" } }
     if closure.tasks is .Some(options) {
-        return parallel_map(jobs, m, closure, items, locals, effects, depth, options)?
+        return parallel_map(jobs, m, closure, items, locals, mut effects, depth, options)?
     }
     let output: Vec<Value> = []
     let scope = locals.clone()
     for item in items {
         scope.insert(closure.parameter.id.text.clone(), item.clone())
-        let result = eval_ops(m, closure.body, mut scope, effects, depth)?
+        let result = eval_ops(m, closure.body, mut scope, mut effects, depth)?
         if !closure.filter { output.push(result) } else {
             let .Bool(keep) = result else { fail Diagnostic { at, message: "expected Bool" } }
             if keep { output.push(item.clone()) }

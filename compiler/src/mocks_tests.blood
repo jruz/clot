@@ -1,0 +1,78 @@
+namespace clot
+
+test "mock signatures check targets, arguments, results and assertions" {
+    let invalid_cases = ["mock missing(_) => true", "mock f() => true", "mock f(_, _) => true", "mock f(false) => true", "mock f(_) => 1", "assert called f(true)", "assert called f()", "assert called missing(_)"]
+    for statement in invalid_cases {
+        let result = try compile("fn f(x: Int) -> Bool { true } test \"bad\" { $statement }")
+        assert result.is_err()
+    }
+}
+
+test "canonical mocks match arguments in order and track nested and pipeline calls per case" {
+    let m = compile(r#"
+        fn status() -> Result<String> { "ok" }
+        fn mod_a_get(x: String, y: Int) -> String { x }
+        fn mod_b_get(x: String) -> String { x }
+        fn wrapper(x: String) -> String { mod_a_get(x, 2) }
+        test "mocked" {
+            mock status() => "offline" | fail
+            assert status() is Err
+            assert called status() == 1
+            let answer = "found"
+            mock mod_a_get("a", 2) => answer
+            mock mod_a_get(_, _) => "other"
+            assert "a" | wrapper == "found"
+            assert wrapper("b") == "other"
+            assert mod_b_get("a") == "a"
+            assert called mod_a_get(_, 2) == 2
+            assert called mod_a_get("a", _)
+            assert called wrapper("b")
+        }
+        test "fresh" {
+            assert status()? == "ok"
+            assert called mod_a_get(_, _) == 0
+            assert wrapper("a") == "a"
+        }
+    "#)?
+    provide { std.sys.Host, std.tasks.PoolTasks, Transport } {
+        for item in m.cases { run_case(m, item, [], 2)? }
+    }
+}
+
+test "unmatched mocks and incorrect call assertions fail" {
+    let m = compile(r#"
+        fn f(x: Int) -> Int { x }
+        test "unmatched" { mock f(2) => 3 assert f(1) == 1 }
+        test "missing" { assert called f(_) }
+        test "wrong count" { assert f(1) == 1 assert called f(1) == 2 }
+    "#)?
+    provide { std.sys.Host, std.tasks.PoolTasks, Transport } {
+        for item in m.cases {
+            let result = try run_case(m, item, [], 2)
+            assert result.is_err()
+        }
+    }
+}
+
+test "parallel jobs inherit test external mocks and return only their own calls" {
+    let m = compile(r#"
+        extern tool
+        fn fetch(x: String) -> Result<String> { tool(x) }
+        test "parallel" {
+            mock tool => "one"
+            mock fetch(_) => tool("fixed")
+            assert fetch("before")? == "one"
+            let values = ["a", "b"] | par_map 2 timeout 1000 { x => fetch(x) }
+            assert values == ["one", "one"]
+            assert called fetch(_) == 3
+            assert called fetch("a") == 1
+        }
+        test "different external" {
+            mock tool => "two"
+            assert fetch("a")? == "two"
+        }
+    "#)?
+    provide { std.sys.Host, std.tasks.PoolTasks, Transport } {
+        for item in m.cases { run_case(m, item, [], 2)? }
+    }
+}

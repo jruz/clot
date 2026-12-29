@@ -186,6 +186,13 @@ priv fn link(mut graph: Linker, path: str, source: str) needs { std.sys.Fs } fai
     }
     tokens.push(peek(p))
     let linked = resolve(graph, scope, tokens)?
+    if root {
+        for alias in scope.aliases.keys_view() {
+            if scope.aliases.get_view(alias) is .Some(target) && graph.exports.lookup(target) is .Some(names) {
+                graph.program.imports.insert(alias.clone(), names)
+            }
+        }
+    }
     graph.program.externs.clear()
     compile_file(mut linked, mut graph.program)?
     if !root {

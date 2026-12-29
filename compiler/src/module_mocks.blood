@@ -1,0 +1,48 @@
+namespace clot
+
+priv struct Substitutions {
+    targets: Map<str, str> = Map.new(),
+    blocked: Set<str> = Set.new(),
+}
+
+priv fn compatible(original: Signature, fake: Signature) -> bool {
+    if original.params.len() != fake.params.len() || original.result != fake.result { return false }
+    for i in 0..original.params.len() {
+        if original.params[i].ty.text != fake.params[i].ty.text { return false }
+    }
+    true
+}
+
+priv fn substitute(m: Module, names: Map<str, str>, fake: Token, mut overrides: Substitutions) fails { Diagnostic } {
+    let .Some(exports) = m.imports.get_view(fake.text) else { fail problem(fake, "unknown replacement module") }
+    for id in names.keys_view() {
+        let .Some(key) = names.get_view(id) else { continue }
+        let .Some(original) = m.signatures.get_view(key) else { continue }
+        let .Some(target) = exports.get_view(id) else { fail problem(fake, "replacement missing function: $id") }
+        let .Some(signature) = m.signatures.get_view(target) else { fail problem(fake, "expected replacement function: $id") }
+        if !compatible(original, signature) { fail problem(fake, "incompatible replacement: $id") }
+        if key == target { fail problem(fake, "cannot replace a module with itself") }
+        overrides.targets.insert(key.to_owned(), target.to_owned())
+    }
+}
+
+priv fn module_mock(mut p: Parser, mut m: Module, mut b: Block, alias: Token, mut overrides: Substitutions) fails { Diagnostic } {
+    let .Some(exports) = m.imports.lookup(alias.text) else { fail problem(alias, "unknown module") }
+    for id in exports.keys_view() {
+        if exports.get_view(id) is .Some(key) && m.signatures.contains(key) {
+            if !overrides.blocked.insert(key.to_owned()) { fail problem(alias, "duplicate module mock") }
+        }
+    }
+    if accept(mut p, "=") {
+        let fake = name(mut p)?
+        substitute(m, exports, fake, mut overrides)?
+        return
+    }
+    expect(mut p, "{")?
+    while !accept(mut p, "}") {
+        let member = name(mut p)?
+        let .Some(id) = exports.lookup(member.text) else { fail problem(member, "unknown exported function: ${member.text}") }
+        function_mock(mut p, mut m, mut b, Token { at: member.at, text: id })?
+        let _ = accept(mut p, ",")
+    }
+}
