@@ -3,7 +3,7 @@
   "platforms": {
     "x86_64-linux": {
       "asset": "clot-linux-x86_64",
-      "hash": "sha256-CLhKQkhJHDuTVRGj956C9C7oiXugRitEegtYMSDZbcs=",
+      "hash": "sha256-sT24sYRjZJ7uIPew+OwAlcUE+xHXFDNDWraWHh7PPzM=",
       "runtimeLibraries": []
     }
   }
