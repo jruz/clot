@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clot documentation · v0.3.0 and local tools</title>
+  <link rel="stylesheet" href="index.css">
+  <link rel="icon" href="stack.svg">
+</head>
+<body>
+  <a class="skip" href="#install">Skip to install</a>
+  <div class="manual">
+    <nav class="index" aria-label="Chapters">
+      <a class="index__title" href="#top"><img src="stack.svg" alt="" width="42" height="42"> Clot</a>
+      <strong class="index__group">Guide · v0.3.0</strong>
+      <a class="index__link" href="#install">Install</a>
+      <a class="index__link" href="#tour">Language tour</a>
+      <a class="index__link" href="#cli">CLI</a>
+      <a class="index__link" href="#testing">Testing</a>
+      <a class="index__link" href="#cookbook">Cookbook</a>
+      <a class="index__link" href="#migration">Migration</a>
+      <strong class="index__group">Local · bin/clot</strong>
+      <a class="index__link" href="#doc">doc</a>
+      <a class="index__link" href="#diff">diff</a>
+    </nav>
+    <main id="top">
+      <header class="intro">
+        <img class="intro__art" src="stack.svg" alt="" width="180" height="180">
+        <h1>Clot documentation</h1>
+        <p>Write typed scripts and project tasks. Preview what they’ll touch, then test them in the same file.</p>
+      </header>
+      <section id="install">
+        <h2>Install</h2>
+        <p>This guide uses <strong>Clot v0.3.0</strong>. The <a href="#doc">doc</a> and <a href="#diff">diff</a> commands require a newer build from source.</p>
+        <p>No checkout needed. With Nix flakes enabled, open a temporary shell on Linux or macOS (x86-64 or ARM64):</p>
+        <pre><code>nix shell github:jruz/clot</code></pre>
+        <p>Or install the Homebrew cask:</p>
+        <pre><code>brew install --cask jruz/tap/clot</code></pre>
+        <p>Already have a checkout? Run this from its root to install the release pinned by its manifest into your Nix profile:</p>
+        <pre><code>nix profile install .</code></pre>
+        <h3>Run your first script</h3>
+        <p>In an empty directory, save this as <code>hello.clot</code>. Clot prints the final value of <code>main</code>.</p>
+        <pre><code><b>fn</b> main() {
+  <em>"Hello, Clot!"</em>
+}</code></pre>
+        <pre><code>clot run hello.clot</code></pre>
+        <p>Expect <samp>Hello, Clot!</samp> on standard output. Keep this file for the <a href="#cookbook">file reader</a>.</p>
+      </section>
+      <section id="tour">
+        <h2>Language tour</h2>
+        <p>For a command you’ll run often, put a public function in <code>tasks.clot</code> beside your script. Save this example there:</p>
+        <pre><code>/// Greet a teammate.
+<b>pub fn</b> greet(name: String) -&gt; String {
+  [<em>"Hello"</em>, name | trim] | join <em>" "</em>
+}</code></pre>
+        <p><code>pub</code> exposes the function as a task. The line starting with <code>///</code> supplies its help text. The parameter and the result are both strings.</p>
+        <p>Read the expression from left to right. The pipe sends <code>name</code> to <code>trim</code> to remove surrounding whitespace. Square brackets collect the greeting and cleaned name into a list. A second pipe passes that list to <code>join</code>, with a space as the separator.</p>
+        <pre><code>clot greet Ada</code></pre>
+        <p>The shell passes <code>Ada</code> as the first argument. The task returns <samp>Hello Ada</samp>.</p>
+      </section>
+      <section id="cli">
+        <h2>CLI</h2>
+        <dl>
+          <dt><code>clot --list</code></dt>
+          <dd>Show the tasks in <code>tasks.clot</code> and their parameters. Use <code>clot --help --json</code> for machine-readable help.</dd>
+          <dt><code>clot TASK [ARG...]</code></dt>
+          <dd>Run a project task. A function named <code>build_site</code> becomes <code>clot build-site</code>.</dd>
+          <dt><code>clot run FILE [-- ARGS...]</code></dt>
+          <dd>Call a script’s <code>main</code>. Put script flags after the separator, as in the <a href="#cookbook">cookbook</a>.</dd>
+          <dt><code>clot fmt FILE</code></dt>
+          <dd>Format Clot source. Use <a href="#testing">clot test</a> to run its inline tests.</dd>
+        </dl>
+        <h3>Preview effects</h3>
+        <p>Put <code>--effects</code> or <code>--dry-run</code> before the task name or <code>run</code> to preview potential actions without running the script. Use <code>--confirm</code> to review before execution.</p>
+        <pre><code>clot --effects run hello.clot</code></pre>
+        <p>A preview can show a read without knowing the path. It can’t inspect what an external command does. Review those commands separately.</p>
+      </section>
+      <section id="testing">
+        <h2>Testing</h2>
+        <p>Append this block to the <a href="#tour">greeting task</a> in <code>tasks.clot</code>. The spaces around Ada check that the pipeline actually trims the input.</p>
+        <pre><code><b>test</b> <em>"ignores padding"</em> {
+  <b>assert</b> greet(<em>" Ada "</em>) == <em>"Hello Ada"</em>
+}</code></pre>
+        <pre><code>clot test tasks.clot --coverage</code></pre>
+        <p>Look for <samp>1 passed, 0 failed</samp>. Coverage counts statements and branches. Remove <code>| trim</code> to see the assertion fail, then restore it. For tests that need a real external command, grant it individually with <code>--allow COMMAND</code>.</p>
+      </section>
+      <section id="cookbook">
+        <h2>Cookbook</h2>
+        <h3>Read the first line of a file</h3>
+        <p>Save as <code>first.clot</code>. The record describes the input flags. Each <code>let</code> names a value, and <code>?</code> propagates a failure instead of passing it to the next step.</p>
+        <pre><code><b>type</b> Options { file: String }
+
+<b>fn</b> main() {
+  <b>let</b> options = cli(Options)?
+  <b>let</b> text = read_file(options.file)?
+  text | lines | first?
+}</code></pre>
+        <pre><code>clot run first.clot -- --file hello.clot</code></pre>
+        <p>The result is <samp>fn main() {</samp>. If you see <samp>expected --flag value</samp>, check that you included both the separator and the named flag.</p>
+        <h3>Switch output with a flag</h3>
+        <p>Save a copy of the greeting task as <code>next.clot</code> with this definition. The <code>match</code> expression selects one of two strings. The Boolean flag needs no value.</p>
+        <pre><code>/// Greet a teammate.
+<b>pub fn</b> greet(name: String, --loud: Bool) -&gt; String {
+  <b>let</b> greeting = [<em>"Hello"</em>, name | trim] | join <em>" "</em>
+  <b>match</b> loud {
+    true =&gt; [greeting, <em>"!"</em>] | join <em>""</em>,
+    false =&gt; greeting
+  }
+}</code></pre>
+        <p>To try it, put this version in a separate directory as <code>tasks.clot</code> and run <code>clot greet Ada --loud</code> there.</p>
+      </section>
+      <section id="migration">
+        <h2>Migration</h2>
+        <h3>Move a shell script one command at a time</h3>
+        <p>Start with a read-only operation. For example, compare <code>head -n 1 hello.clot</code> with <a href="#cookbook">first.clot</a>. Unlike <code>head</code>, this recipe reads the entire file into memory.</p>
+        <ol>
+          <li>Record stdout, stderr and exit status for a normal file, an empty file and a missing path. Check which failures callers rely on.</li>
+          <li>Replace positional shell variables with typed inputs. Update callers to pass <code>-- --file PATH</code> or preserve the old positional interface with a task.</li>
+          <li>Test the transformation separately from file access. Preview effects before switching callers. Keep the old command available until the outputs and failure behavior agree.</li>
+        </ol>
+        <h3>Move from v0.3.0 to the local tools</h3>
+        <p>Keep the installed <code>clot</code> on your path. In the repository root on x86-64 Linux, enter the development shell and build the compiler:</p>
+        <pre><code>nix develop
+clot build</code></pre>
+        <p>Use <code>bin/clot</code> explicitly from that root. For the examples below, put the guide’s <code>tasks.clot</code> (including its test) and <code>next.clot</code> in <code>tmp/guide/</code>. Don’t overwrite the repository’s task file.</p>
+      </section>
+      <section id="doc">
+        <span class="badge">Local build only</span>
+        <h2>doc</h2>
+        <p>Inspect public functions and <code>main</code> without running them. Omit the file to inspect <code>tasks.clot</code> in the current directory. <a href="#migration">Build bin/clot</a> first.</p>
+        <pre><code>bin/clot doc tmp/guide/tasks.clot --search String --json
+bin/clot doc tmp/guide/tasks.clot --coverage --check
+bin/clot doc tmp/guide/tasks.clot --html &gt; tmp/guide/api.html
+bin/clot doc tmp/guide/tasks.clot --test</code></pre>
+        <dl>
+          <dt><code>--search TEXT</code> · <code>--json</code></dt>
+          <dd>Filter by signature, type or description. JSON includes argument metadata, source locations and example names.</dd>
+          <dt><code>--coverage</code> · <code>--check</code></dt>
+          <dd>Count documented functions. The check exits nonzero for missing descriptions. Add <code>///</code> above the reported functions.</dd>
+          <dt><code>--html</code></dt>
+          <dd>Write a searchable HTML page to stdout. Only combine this with search.</dd>
+          <dt><code>--test</code></dt>
+          <dd>Execute inline tests. Requires at least one test and accepts no other options.</dd>
+        </dl>
+      </section>
+      <section id="diff">
+        <span class="badge">Local build only</span>
+        <h2>diff</h2>
+        <p>Compare two public interfaces, old file first. Use the <a href="#migration">local compiler</a> and the two greeting examples:</p>
+        <pre><code>bin/clot diff tmp/guide/tasks.clot tmp/guide/next.clot --json</code></pre>
+        <p>Adding <code>--loud</code> changes the signature, so <code>suggestion</code> is <samp>major</samp>. Omit <code>--json</code> for a readable report.</p>
+        <ul>
+          <li><strong>Major:</strong> removed functions, changed signatures or argument choices, or new external commands.</li>
+          <li><strong>Minor:</strong> added functions without a major change.</li>
+          <li><strong>Patch:</strong> neither of the above.</li>
+        </ul>
+        <p>A suggestion doesn’t guarantee compatibility. For example, removing <code>trim</code> alone leaves the signature unchanged but breaks the <a href="#testing">padding test</a>.</p>
+      </section>
+      <a href="#top">Back to top ↑</a>
+    </main>
+  </div>
+</body>
+</html>
