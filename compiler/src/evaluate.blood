@@ -97,6 +97,10 @@ priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, effects: Effe
                 .Failure(message) => { fail Raised { value: invalid(message, at) } },
                 .Success(output) => stack.push(.Text(output.clone())),
             },
+            .Http(op) => {
+                let result = http_value(op, mut stack, effects, at)?
+                stack.push(result)
+            },
             .System(op) => {
                 let result = system_value(m, op, mut stack, effects, at)?
                 stack.push(result)

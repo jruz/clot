@@ -8,6 +8,7 @@ priv struct Effects {
     timeout_ns: u64 = 0,
     system: SystemInputs = SystemInputs {},
     allowed: Vec<str> = [],
+    http: Map<str, HttpReply> = Map.new(),
     mocks: Map<str, Response> = Map.new(),
 }
 

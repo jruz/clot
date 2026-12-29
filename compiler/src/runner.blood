@@ -24,7 +24,7 @@ priv fn run_tests(tests: Module, path: str, source: str, allowed: Vec<str>) -> u
 }
 
 priv fn run_case(m: Module, item: Case, allowed: Vec<str>) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } fails { Diagnostic } {
-    let effects = Effects { testing: true, allowed: allowed.clone(), mocks: item.mocks.clone() }
+    let effects = Effects { testing: true, allowed: allowed.clone(), mocks: item.mocks.clone(), http: item.http.clone() }
     let result = evaluate(m, item.block, Map.new(), effects, 0)?
     check_result(result)?
 }

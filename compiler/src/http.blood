@@ -1,0 +1,119 @@
+namespace clot
+
+@derive(Copy)
+priv enum HttpMethod { Get, Post, Download }
+@derive(Copy)
+priv struct HttpOp { method: HttpMethod, headers: bool }
+
+priv fn http_types(mut m: Module) {
+    let header: Map<str, Token> = Map.new()
+    for key in ["name", "value"] { header.insert(key.clone(), Token { at: 0, text: "String" }) }
+    m.types.push("HttpHeader")
+    m.records.insert("HttpHeader", header)
+    let fields: Map<str, Token> = Map.new()
+    fields.insert("status", Token { at: 0, text: "String" })
+    fields.insert("headers", Token { at: 0, text: "List<HttpHeader>" })
+    m.types.push("HttpMetadata")
+    m.records.insert("HttpMetadata", fields.clone())
+    fields.insert("body", Token { at: 0, text: "String" })
+    m.types.push("HttpResponse")
+    m.records.insert("HttpResponse", fields)
+}
+
+priv fn http_builtin(id: str) -> Option<HttpMethod> {
+    match id {
+        "http_get" => .Some(.Get),
+        "http_post" => .Some(.Post),
+        "http_download" => .Some(.Download),
+        _ => .None,
+    }
+}
+
+priv fn http_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token, method: HttpMethod) -> str fails { Diagnostic } {
+    expect(mut p, "(")?
+    expected_expression(mut p, mut m, mut b, "String")?
+    if !(method is .Get) {
+        expect(mut p, ",")?
+        expected_expression(mut p, mut m, mut b, "String")?
+    }
+    let headers = accept(mut p, ",")
+    if headers { expected_expression(mut p, mut m, mut b, "List<HttpHeader>")? }
+    expect(mut p, ")")?
+    let result = if method is .Download { "Result<HttpMetadata>" } else { "Result<HttpResponse>" }
+    instruction(mut b, t, result, .Http(HttpOp { method, headers }))
+}
+
+priv fn http_key(method: HttpMethod, url: str) -> str {
+    if method is .Post { "POST $url" } else { "GET $url" }
+}
+
+priv fn http_mock(mut p: Parser) -> HttpReply fails { Diagnostic } {
+    sequence(mut p, ["{", "status", ":"])?
+    let token = peek(p)
+    let status = std.num.parse_u64(token.text) catch {
+        _ => { fail problem(token, "expected HTTP status") },
+    }
+    if status < 100 || status > 599 { fail problem(token, "expected HTTP status 100–599") }
+    p.index += 1
+    let headers: Vec<HttpHeader> = []
+    while accept(mut p, "header") {
+        expect(mut p, ":")?
+        let key = literal(mut p)?
+        expect(mut p, "=>")?
+        headers.push(HttpHeader { name: key, value: literal(mut p)? })
+    }
+    sequence(mut p, ["body", ":"])?
+    let body = std.bytes.of_str(literal(mut p)?)
+    expect(mut p, "}")?
+    HttpReply { meta: HttpMetadata { status, headers }, body }
+}
+
+priv fn http_fields(meta: HttpMetadata) -> Map<str, Value> {
+    let fields: Map<str, Value> = Map.new()
+    fields.insert("status", .Text("${meta.status}"))
+    let headers: Vec<Value> = []
+    for header in meta.headers {
+        let pair: Map<str, Value> = Map.new()
+        pair.insert("name", .Text(header.name.clone()))
+        pair.insert("value", .Text(header.value.clone()))
+        headers.push(.Record(pair))
+    }
+    fields.insert("headers", .List(headers))
+    fields
+}
+
+priv fn http_value(op: HttpOp, mut stack: Vec<Value>, effects: Effects, at: u64) -> Value needs { std.sys.Process, std.sys.Fs } fails { Diagnostic, NotFound } {
+    let headers = if op.headers { json_value(stack.pop()?, at)?.encode() } else { "[]" }
+    let arg = if op.method is .Get { "" } else { as_text(stack.pop()?, at)? }
+    let url = as_text(stack.pop()?, at)?
+    if !url.starts_with("https://") && !url.starts_with("http://") { return invalid("expected HTTP or HTTPS URL", at) }
+    let reply = if effects.testing {
+        let .Some(mock) = effects.http.lookup(http_key(op.method, url)) else {
+            fail Diagnostic { at, message: "unmocked HTTP request" }
+        }
+        mock
+    } else {
+        http_send(op.method, url, arg, headers) catch {
+            HttpFailure { message } => { return invalid(message, at) },
+        }
+    }
+    http_result(reply, op.method, arg, effects.testing, at)
+}
+
+priv fn http_result(reply: HttpReply, method: HttpMethod, arg: str, testing: bool, at: u64) -> Value needs { std.sys.Fs } {
+    let status = reply.meta.status
+    if status < 200 || status >= 300 { return invalid("HTTP status $status", at) }
+    let fields = http_fields(reply.meta)
+    if method is .Download {
+        if testing { return .Record(fields) }
+        std.sys.Fs.write(arg, reply.body) catch {
+            std.sys.IoError { .. } => { return invalid("cannot write HTTP download: $arg", at) },
+        }
+    } else {
+        let body = std.text.from_utf8(reply.body) catch {
+            std.Malformed { .. } => { return invalid("expected UTF-8 HTTP payload", at) },
+        }
+        fields.insert("body", .Text(body))
+    }
+    .Record(fields)
+}

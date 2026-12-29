@@ -1,0 +1,53 @@
+namespace clot
+
+@derive(std.Json)
+priv struct HttpHeader { name: str, value: str }
+@derive(std.Json)
+priv struct HttpMetadata { status: u64, headers: Vec<HttpHeader> }
+priv struct HttpReply { meta: HttpMetadata, body: Vec<u8> }
+priv struct HttpFailure { message: str }
+
+priv fn http_command(method: HttpMethod, url: str, arg: str, headers: str) -> std.sys.Command {
+    let cmd = std.sys.command("nu")
+    let env: Vec<str> = ["CLOT_URL=$url", "CLOT_HEADERS=$headers"]
+    if method is .Post { env.push("CLOT_BODY=$arg") }
+    cmd.env = .Some(env)
+    cmd.args = ["--commands", r#"
+let headers = ($env.CLOT_HEADERS
+    | from json
+    | each {|h| [$h.name $h.value] }
+    | flatten)
+let reply = if 'CLOT_BODY' in $env {
+    http post --full --raw --allow-errors --redirect-mode manual --max-time 60sec --headers $headers $env.CLOT_URL $env.CLOT_BODY
+} else {
+    http get --full --raw --allow-errors --redirect-mode manual --max-time 60sec --headers $headers $env.CLOT_URL
+}
+print ({status: $reply.status, headers: $reply.headers.response} | to json --raw)
+if $reply.status in 200..299 { print --raw --no-newline $reply.body }
+"#]
+    cmd
+}
+
+priv fn http_reply(bytes: Vec<u8>) -> HttpReply fails { HttpFailure } {
+    for i in 0..bytes.len() {
+        if bytes[i] != '\n' { continue }
+        let line = std.text.from_utf8_slice(bytes[0..i]) catch {
+            std.Malformed { .. } => { fail HttpFailure { message: "invalid HTTP metadata encoding" } },
+        }
+        let meta = std.json.decode<HttpMetadata>(line) catch {
+            std.json.Bad { .. } => { fail HttpFailure { message: "invalid HTTP response metadata" } },
+        }
+        return HttpReply { meta, body: bytes.slice(i+1, bytes.len()) }
+    }
+    fail HttpFailure { message: "missing HTTP response metadata" }
+}
+
+priv fn http_send(method: HttpMethod, url: str, arg: str, headers: str) -> HttpReply needs { std.sys.Process } fails { HttpFailure } {
+    let cmd = http_command(method, url, arg, headers)
+    let output = std.sys.run_bytes(cmd, 0) catch {
+        std.sys.IoError { .. } => { fail HttpFailure { message: "cannot run HTTP transport; ensure nu is on PATH" } },
+    }
+    if output.truncated { fail HttpFailure { message: "HTTP response exceeds capture limit" } }
+    if output.status is .Code(code) && code == 0 { return http_reply(output.stdout)? }
+    fail HttpFailure { message: "HTTP transport failed" }
+}

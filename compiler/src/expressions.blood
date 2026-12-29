@@ -120,6 +120,7 @@ priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagn
     }
     if m.signatures.lookup(t.text) is .Some(f) { return call_expr(mut p, mut m, mut b, f, t)? }
     if m.externs.contains(t.text) { return external(mut p, mut m, mut b, t)? }
+    if http_builtin(t.text) is .Some(method) { return http_expr(mut p, mut m, mut b, t, method)? }
     if system_builtin(t.text) is .Some(op) { return system_expr(mut p, mut m, mut b, t, op)? }
     if peek(p).text == "(" { fail problem(t, "unknown function: ${t.text}") }
     fail problem(t, "unknown binding or undeclared command: ${t.text}")
@@ -222,10 +223,17 @@ priv fn test_case(mut p: Parser, mut m: Module) -> Case fails { Diagnostic } {
     let title = literal(mut p)?
     expect(mut p, "{")?
     let block = Block {}
+    let http: Map<str, HttpReply> = Map.new()
     let mocks: Map<str, Response> = Map.new()
     while !accept(mut p, "}") {
         if accept(mut p, "mock") {
             let id = name(mut p)?
+            if http_builtin(id.text) is .Some(method) && !m.externs.contains(id.text) {
+                let key = http_key(method, literal(mut p)?)
+                if http.contains(key) { fail problem(id, "duplicate HTTP mock") }
+                http.insert(key, http_mock(mut p)?)
+                continue
+            }
             declared(m, id)?
             mocks.insert(id.text.clone(), mock_output(mut p)?)
         } else if accept(mut p, "let") {
@@ -245,5 +253,5 @@ priv fn test_case(mut p: Parser, mut m: Module) -> Case fails { Diagnostic } {
             }
         }
     }
-    Case { title, mocks, block }
+    Case { title, mocks, http, block }
 }
