@@ -188,7 +188,7 @@ priv fn collect_file(mut graph: Linker, mut scope: Scope, mut p: Parser, path: s
             if !root { continue }
         } else if kind.text == "extern" {
             if exported { fail problem(kind, "cannot export a command") }
-            let _ = name(mut p)?
+            let _ = name_or_string(mut p)?
         } else {
             let id = peek(p)
             if kind.text == "fn" {

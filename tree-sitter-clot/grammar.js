@@ -17,7 +17,7 @@ module.exports = grammar({
       seq('as', field('alias', $.identifier)),
       seq('{', commaList($.identifier), '}'),
     )),
-    extern_declaration: $ => seq('extern', field('name', $.identifier)),
+    extern_declaration: $ => seq('extern', field('name', $._key)),
     type_declaration: $ => seq(optional('pub'), 'type', field('name', $.identifier), fields($.field_declaration)),
     field_declaration: $ => seq(field('name', $._key), ':', $.type_reference),
     newtype_declaration: $ => seq(

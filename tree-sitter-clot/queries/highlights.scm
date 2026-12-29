@@ -26,7 +26,7 @@
 (access property: (identifier) @property)
 
 (function_declaration name: (identifier) @function)
-(extern_declaration name: (identifier) @function)
+(extern_declaration name: (_) @function)
 (newtype_declaration validator: (identifier) @function)
 (command name: (identifier) @function)
 (call function: (identifier) @function)

@@ -1,5 +1,5 @@
 (function_declaration name: (identifier) @name) @definition.function
-(extern_declaration name: (identifier) @name) @definition.function
+(extern_declaration name: (_) @name) @definition.function
 (type_declaration name: (identifier) @name) @definition.type
 (newtype_declaration name: (identifier) @name) @definition.type
 (enum_declaration name: (identifier) @name) @definition.type
