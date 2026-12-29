@@ -27,6 +27,7 @@ priv fn system_inputs(args: Vec<str>) -> Option<SystemInputs> needs { std.os.Lib
 
 priv enum SystemOp {
     CpuCount, MakeDir, ReadFile, WriteFile, ListDir, WalkFiles, IsFile, IsDir, Exists, CreateDirAll,
+    Sha256Sri, InstallExecutable,
     Join, Parent, Name, Stem, Extension,
     Env, EnvConfig { schema: str }, Cli { schema: str },
 }
@@ -37,6 +38,8 @@ priv fn system_builtin(id: str) -> Option<SystemOp> {
         "make_dir_all" => .Some(.MakeDir),
         "read_file" => .Some(.ReadFile),
         "write_file" => .Some(.WriteFile),
+        "sha256_sri" => .Some(.Sha256Sri),
+        "install_executable" => .Some(.InstallExecutable),
         "list_dir" => .Some(.ListDir),
         "walk_files" => .Some(.WalkFiles),
         "is_file" => .Some(.IsFile),
@@ -72,7 +75,7 @@ priv fn system_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token, op: Sy
         return instruction(mut b, t, "Result<${schema.text}>", .System(.Cli(schema.text.clone())))
     }
     require_type(t, expression(mut p, mut m, mut b)?, "String")?
-    if op is .Join || op is .WriteFile {
+    if op is .Join || op is .WriteFile || op is .InstallExecutable {
         expect(mut p, ",")?
         require_type(t, expression(mut p, mut m, mut b)?, "String")?
     }
@@ -81,7 +84,7 @@ priv fn system_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token, op: Sy
         .Join | .Extension => "String",
         .ListDir | .WalkFiles => "Result<List<String>>",
         .IsFile | .IsDir | .Exists => "Result<Bool>",
-        .MakeDir | .WriteFile | .CreateDirAll => "Result<()>",
+        .MakeDir | .WriteFile | .InstallExecutable | .CreateDirAll => "Result<()>",
         _ => "Result<String>",
     }
     instruction(mut b, t, ty, .System(op.clone()))
@@ -107,6 +110,18 @@ priv fn directory_paths(root: str, recursive: bool, at: u64) -> Value needs { st
     .List(paths)
 }
 
+priv fn install_executable(source: str, destination: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(source)?
+    let file = std.sys.AtomicFile.create(destination, 0o755)?
+    file.write_all(bytes) catch {
+        err => {
+            file.abort()
+            fail err
+        },
+    }
+    file.commit()?
+}
+
 priv fn path_component(op: SystemOp, path: str, at: u64) -> Value {
     let name = std.path.file_name(path) catch {
         NotFound { .. } => { return invalid("path has no file name: $path", at) },
@@ -119,6 +134,7 @@ priv fn path_component(op: SystemOp, path: str, at: u64) -> Value {
 
 priv fn system_value(m: Module, op: SystemOp, mut stack: Vec<Value>, effects: Effects, at: u64) -> Value needs { std.sys.Fs } fails { Diagnostic, NotFound } {
     let accesses_files = match op {
+        .Sha256Sri | .InstallExecutable => true,
         .MakeDir | .ReadFile | .WriteFile | .ListDir | .WalkFiles | .IsFile | .IsDir | .Exists | .CreateDirAll => true,
         _ => false,
     }
@@ -180,6 +196,22 @@ priv fn system_value(m: Module, op: SystemOp, mut stack: Vec<Value>, effects: Ef
             let path = as_text(stack.pop()?, at)?
             std.sys.Fs.make_dir_all(path) catch {
                 std.sys.IoError { .. } => { return invalid("cannot create directory: $path", at) },
+            }
+            .Unit
+        },
+        .Sha256Sri => {
+            let path = as_text(stack.pop()?, at)?
+            let bytes = std.sys.Fs.read(path) catch {
+                std.sys.IoError { .. } => { return invalid("cannot read file: $path", at) },
+            }
+            let digest = std.crypto.sha256(bytes)
+            .Text("sha256-${std.enc.base64_str(digest, .Standard)}")
+        },
+        .InstallExecutable => {
+            let destination = as_text(stack.pop()?, at)?
+            let source = as_text(stack.pop()?, at)?
+            install_executable(source, destination) catch {
+                std.sys.IoError { .. } => { return invalid("cannot install executable from $source to $destination", at) },
             }
             .Unit
         },
