@@ -1,15 +1,18 @@
 set working-directory := '..'
 
+[positional-arguments]
 add name base:
-    nu scripts/worktrees.nu add {{ quote(name) }} {{ quote(base) }}
+    worktrees add "$@"
 
 list:
-    nu scripts/worktrees.nu
+    worktrees list
 
+[positional-arguments]
 [arg('delete-remote', long='delete-remote', value='--delete-remote')]
 merge name title delete-remote='':
-    nu scripts/worktrees.nu merge {{ quote(name) }} {{ quote(title) }} {{ delete-remote }}
+    worktrees merge "$1" "$2" ${3:+"$3"}
 
+[positional-arguments]
 [arg('delete-remote', long='delete-remote', value='--delete-remote')]
 remove name delete-remote='':
-    nu scripts/worktrees.nu remove {{ quote(name) }} {{ delete-remote }}
+    worktrees remove "$1" ${2:+"$2"}
