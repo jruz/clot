@@ -4,7 +4,7 @@ import '.just/release.just'
 mod worktrees '.just/worktrees.just'
 
 [positional-arguments]
-clot-run file *args:
+clot-run FILE *ARGS:
     just compiler-build
     ./bin/clot run "$@"
 
@@ -12,7 +12,8 @@ setup:
     mkdir -p bin tmp
 
 [working-directory('compiler')]
-compiler-build: setup
+compiler-build:
+    just setup
     blood build --release -o ../bin/clot
 
 compiler-static:
@@ -31,7 +32,9 @@ fix:
     blood lint --fix
     just just-fmt-fix
 
-check: just-fmt-check blood-check
+check:
+    just just-fmt-check
+    just blood-check
 
 [working-directory('compiler')]
 blood-check:
@@ -54,11 +57,18 @@ grammar-build:
     tree-sitter generate --js-runtime native --abi 15
 
 [working-directory('tree-sitter-clot')]
-grammar-check: grammar-build
-    tree-sitter parse --quiet ../examples/*.clot ../examples/readiness/*.clot ../scripts/*.clot
-    tree-sitter query queries/highlights.scm ../examples/readiness.clot > /dev/null
-    tree-sitter query queries/locals.scm ../examples/readiness.clot > /dev/null
-    tree-sitter query queries/tags.scm ../examples/readiness.clot > /dev/null
+grammar-check:
+    just grammar-build
+    tree-sitter parse --quiet \
+        ../examples/*.clot \
+        ../examples/readiness/*.clot \
+        ../scripts/*.clot
+    tree-sitter query queries/highlights.scm \
+        ../examples/readiness.clot > /dev/null
+    tree-sitter query queries/locals.scm \
+        ../examples/readiness.clot > /dev/null
+    tree-sitter query queries/tags.scm \
+        ../examples/readiness.clot > /dev/null
 
 just-fmt-check:
     just \

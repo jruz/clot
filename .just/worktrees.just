@@ -1,7 +1,7 @@
 set working-directory := '..'
 
 [positional-arguments]
-add name base:
+add NAME BASE:
     worktrees add "$@"
 
 list:
@@ -9,10 +9,10 @@ list:
 
 [positional-arguments]
 [arg('delete-remote', long='delete-remote', value='--delete-remote')]
-merge name title delete-remote='':
+merge NAME TITLE delete-remote='':
     worktrees merge "$1" "$2" ${3:+"$3"}
 
 [positional-arguments]
 [arg('delete-remote', long='delete-remote', value='--delete-remote')]
-remove name delete-remote='':
+remove NAME delete-remote='':
     worktrees remove "$1" ${2:+"$2"}
