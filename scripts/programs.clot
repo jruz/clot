@@ -1,0 +1,14 @@
+extern seq
+
+fn main() {
+  let source = read_file("examples/dns.clot")?
+  let body = source | split "fn label" | first? | split "fn classify" | last?
+  let functions = seq("1", "997")
+    | lines
+    | map { id => ["fn classify", id, body] | join "" }
+    | join ""
+  let replacement = [functions, "fn main"] | join ""
+  let program = source | replace "fn main" replacement
+  let saved = write_file("tmp/large.clot", program)?
+  write_file("tmp/input", "100.64.0.2\n")?
+}

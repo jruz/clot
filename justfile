@@ -1,5 +1,9 @@
 mod worktrees '.just/worktrees.just'
 
+benchmark-prepare:
+    just compiler-build
+    sandbox ./bin/clot run scripts/programs.clot
+
 compiler-compare:
     nu scripts/compare.nu
 

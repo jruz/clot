@@ -1,5 +1,4 @@
 use std/assert
-use programs.nu prepare-programs
 
 const hosts = [ocaml rust blood]
 const modes = [run vm]
@@ -82,8 +81,7 @@ def measure []: nothing -> nothing {
 }
 
 def main []: nothing -> nothing {
-    mkdir tmp
-    prepare-programs
+    ^just benchmark-prepare
     for host in $hosts {
         prepare $host
         compare-format $host

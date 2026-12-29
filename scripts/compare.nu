@@ -1,5 +1,4 @@
 use std/assert
-use programs.nu prepare-programs
 
 def summarize [result: record]: nothing -> record {
     let times = $result.times | sort
@@ -83,8 +82,10 @@ def check-compiler [tree: path]: nothing -> nothing {
 }
 
 def measure [tree: path]: nothing -> table {
+    if $tree != '../main' {
+        cp --force tmp/large.clot tmp/input ($tree | path join tmp)
+    }
     cd $tree
-    prepare-programs
     ^sandbox ./bin/clot examples/dns.clot out> tmp/dns.c
     ^sandbox cc -std=c11 -O2 tmp/dns.c -o tmp/dns
     assert equal ("100.64.0.2\n" | ^sandbox sh -c tmp/dns | str trim) AdGuard
@@ -102,6 +103,7 @@ def measure [tree: path]: nothing -> table {
 }
 
 def main []: nothing -> nothing {
+    ^just benchmark-prepare
     let trees = [../ocaml ../rust ../main]
     for tree in $trees {
         check-compiler $tree
