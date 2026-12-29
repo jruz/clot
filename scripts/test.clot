@@ -144,6 +144,15 @@ fn reject_module(file: String, source: String, diagnostic: String) -> Result<Str
   require(result.stderr | contains diagnostic, [diagnostic, result.stderr] | join "\n")
 }
 
+fn check_updates(file: String) -> Result<String> {
+  let tests = exec(["env", "./bin/clot", "test", "examples/updates.clot"])
+  let passed = require(tests | contains "1 passed, 0 failed", tests)?
+  let source = read_file("examples/updates.clot")?
+  let unknown = reject_module(file, source | replace "active: true" "enabled: true", "unknown field enabled on Item")?
+  let duplicate = reject_module(file, source | replace "active: true" "active: true, active: false", "duplicate field")?
+  reject_module(file, source | replace "active: true" "active: 1", "expected Bool, found Int")
+}
+
 fn check_modules(file: String) -> Result<String> {
   let cycle = reject_module(file, "import \"./script\" as self", "import cycle")?
   let private = reject_module(file, "import \"../examples/readiness\" { main }", "does not export main")?
@@ -243,6 +252,7 @@ fn main() {
   let script = check_script(file)?
   let mocks = check_mocks(file)?
   let coverage = check_coverage(file)?
+  let updates = check_updates(file)?
   let modules = check_modules(file)?
   let previews = check_previews(file)?
   let discovery = check_discovery()?

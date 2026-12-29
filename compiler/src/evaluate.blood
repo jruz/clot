@@ -124,12 +124,9 @@ priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: 
                 if value is .Err { .. } { fail Raised { value } }
                 stack.push(value)
             },
-            .Record(fields) => {
-                let record: Map<str, Value> = Map.new()
-                let start = stack.len()-fields.len()
-                for i in 0..fields.len() { record.insert(fields[i].clone(), stack[start+i].clone()) }
-                for _ in fields { let _ = stack.pop()? }
-                stack.push(.Record(record))
+            .Record { fields, update } => {
+                let record = collect_record(mut stack, fields, update)?
+                stack.push(record)
             },
             .Argv { mode, scope } => {
                 let env = if scope is .WithEnv { environment_overrides(stack.pop()?, at)? } else { Map.new() }

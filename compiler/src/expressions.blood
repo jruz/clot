@@ -10,7 +10,7 @@ priv fn require_output(b: Block, expected: str) fails { Diagnostic } {
     require_type(Token { at: result.at, text: result.ty.clone() }, result.ty, expected)?
 }
 
-priv fn record(mut p: Parser, mut m: Module, mut b: Block, t: Token, owner: str) -> str fails { Diagnostic } {
+priv fn record(mut p: Parser, mut m: Module, mut b: Block, t: Token, owner: str, update: bool) -> str fails { Diagnostic } {
     expect(mut p, "{")?
     let schema: Map<str, Token> = Map.new()
     let fields: Vec<str> = []
@@ -33,10 +33,10 @@ priv fn record(mut p: Parser, mut m: Module, mut b: Block, t: Token, owner: str)
     if kind.is_empty() {
         kind = "record@${t.at}"
         m.records.insert(kind.clone(), schema)
-    } else if m.records.get_view(kind) is .Some(expected) && expected.len() != fields.len() {
+    } else if !update && m.records.get_view(kind) is .Some(expected) && expected.len() != fields.len() {
         fail problem(t, "incomplete $kind record")
     }
-    instruction(mut b, t, kind, .Record(fields))
+    instruction(mut b, t, kind, .Record { fields, update })
 }
 
 priv fn field_type(m: Module, t: Token, owner: str) -> str fails { Diagnostic } {
@@ -100,7 +100,7 @@ priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagn
     }
     if t.text == "{" {
         let owner = if m.records.contains(b.target) { b.target.clone() } else { "" }
-        return record(mut p, mut m, mut b, t, owner)?
+        return record(mut p, mut m, mut b, t, owner, false)?
     }
     let _ = name(mut p)?
     if t.text == "match" { return match_expr(mut p, mut m, mut b, t)? }
@@ -121,7 +121,7 @@ priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagn
         return instruction(mut b, t, t.text, .Literal(text))
     }
     if b.locals.lookup(t.text) is .Some(ty) { return instruction(mut b, t, ty, .Load(t.text.clone())) }
-    if m.records.contains(t.text) { return record(mut p, mut m, mut b, t, t.text)? }
+    if m.records.contains(t.text) { return record(mut p, mut m, mut b, t, t.text, false)? }
     if m.variants.lookup(t.text) is .Some(v) {
         if v.payload is .Some(ty) {
             expect(mut p, "(")?
@@ -173,6 +173,10 @@ priv fn stage(mut p: Parser, mut m: Module, mut b: Block, input: str) -> str fai
         if f.params.len() != 1 || f.result.is_empty() { fail problem(t, "expected unary function with known result") }
         require_type(t, input, f.params[0].ty.text)?
         return instruction(mut b, t, f.result, .Call(t.text.clone()))
+    }
+    if t.text == "update" {
+        if !m.records.contains(input) { fail problem(t, "expected record, found $input") }
+        return record(mut p, mut m, mut b, t, input, true)?
     }
     if t.text == "map" || t.text == "filter" || t.text == "par_map" || t.text == "par_map_settled" { return transform(mut p, mut m, mut b, t, input)? }
     if t.text == "first" || t.text == "last" {

@@ -12,6 +12,22 @@ priv enum Value {
     Err { message: str, at: u64, exit_code: u8 = 1 },
 }
 
+priv fn collect_record(mut stack: Vec<Value>, fields: Vec<str>, update: bool) -> Value fails { NotFound } {
+    let start = stack.len()-fields.len()
+    let record: Map<str, Value> = Map.new()
+    if update {
+        let .Record(base) = stack.replace(start-1, .Unit)? else {
+            for _ in 0..=fields.len() { let _ = stack.pop()? }
+            return .Unit
+        }
+        record = base
+    }
+    for i in 0..fields.len() { record.insert(fields[i].clone(), stack.replace(start+i, .Unit)?) }
+    for _ in fields { let _ = stack.pop()? }
+    if update { let _ = stack.pop()? }
+    .Record(record)
+}
+
 priv fn integer_order(lhs: Value, rhs: Value, greater: bool) -> Value {
     let .Number(a) = lhs else { return .Unit }
     let .Number(b) = rhs else { return .Unit }

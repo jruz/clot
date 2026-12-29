@@ -77,6 +77,7 @@ module.exports = grammar({
     url: _ => /https?:\/\/[^\s|}]+/,
 
     stage: $ => choice(
+      seq('update', fields($.field)),
       seq(choice('map', 'filter'), $.closure),
       seq(choice('par_map', 'par_map_settled'), choice($.number, $.call), 'timeout', $.number, $.closure),
       seq(choice('from', 'to'), $.identifier),

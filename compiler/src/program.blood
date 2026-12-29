@@ -23,7 +23,7 @@ priv struct Case { overrides: Substitutions = Substitutions {}, title: str, mock
 priv enum Op {
     Probe { index: u64 },
     Literal { text: str }, Load { id: str }, Bind { id: str }, Field { id: str },
-    Variant { tag: str, payload: bool }, Record { fields: Vec<str> },
+    Variant { tag: str, payload: bool }, Record { fields: Vec<str>, update: bool },
     Mock { pattern: CallPattern, body: Block }, Called { pattern: CallPattern, count: Option<u64> },
     Call { id: str }, Match { arms: Vec<Branch> }, Unwrap,
     Argv { mode: ProcessMode, scope: ProcessScope }, External { command: Command }, Decode { format: InputFormat, schema: str }, Encode,

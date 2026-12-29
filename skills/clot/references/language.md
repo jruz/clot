@@ -20,6 +20,7 @@ pub fn load(file: String) -> Result<List<Item>> {
 }
 ```
 
+- Use `item | update { active: true }` to get another `Item` with the same name. The original stays unchanged. Each replacement must name an existing field and match its type.
 - Give `from json` an expected type. Here the return annotation tells it to decode an array of records, not a single object.
 - Use `?` to propagate a failed read. The final decode already returns the required result. Keep `names` independent of file and parse failures.
 - Use double quotes for ANSI escapes: `"\x1b[31mHello\x1b[0m"` sets red and resets it. `\e` and `\u001b` also encode ESC. Triple-quoted strings stay literal.

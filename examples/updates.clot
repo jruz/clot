@@ -1,0 +1,24 @@
+type Item { name: String, active: Bool, tags: List<String> }
+
+fn activate(item: Item) -> Item {
+  item | update { active: true }
+}
+
+fn main() {
+  let original = Item { name: "draft", active: false, tags: ["local"] }
+  let published = activate(original) | update { name: "published", tags: [] }
+  [original, published] | to json
+}
+
+test "updates keep the input and untouched fields intact" {
+  let original = Item { name: "draft", active: false, tags: ["local"] }
+  let active = activate(original)
+  let published = active | update { name: "published", tags: [] }
+  assert original.active == false
+  assert active.active == true
+  assert active.name == "draft"
+  assert active.tags == ["local"]
+  assert published.active == true
+  assert published.name == "published"
+  assert published.tags == []
+}
