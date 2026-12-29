@@ -22,17 +22,30 @@ type Track {
   destination: String
 }
 
-fn directory(file: String) -> Result<Directory> {
-  read_file(file)? | from json
+fn discover(folder: String) -> Result<Directory> {
+  let entries = list_dir(folder)?
+    | filter { path => is_file(path)? }
+    | sort
+    | map { path => Entry {
+        kind: "file"
+        stem: path_stem(path)?
+        extension: path_extension(path)
+      } }
+  let output = path_join(folder, "mp3")
+  Directory {
+    folder: folder
+    entries: entries
+    existingOutputs: match path_exists(output)? {
+      true => list_dir(output)?,
+      false => []
+    }
+  }
 }
 
-fn isFlac(extension: String) -> Bool {
-  match extension {
-    "flac" | "flaC" | "flAc" | "flAC" => true,
-    "fLac" | "fLaC" | "fLAc" | "fLAC" => true,
-    "Flac" | "FlaC" | "FlAc" | "FlAC" => true,
-    "FLac" | "FLaC" | "FLAc" | "FLAC" => true,
-    _ => false
+fn directory(file: String) -> Result<Directory> {
+  match is_dir(file)? {
+    true => discover(file),
+    false => read_file(file)? | from json
   }
 }
 
@@ -82,7 +95,7 @@ fn main() {
   let output = path_join(input.folder, "mp3")
   let tracks = input.entries
     | filter { entry => entry.kind == "file" }
-    | filter { entry => isFlac(entry.extension) }
+    | filter { entry => entry.extension | lowercase == "flac" }
     | map { entry => track(input.folder, output, entry) }
   let sources = tracks | map { item => item.source } | join ""
   match sources {
