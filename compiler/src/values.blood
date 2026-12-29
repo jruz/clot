@@ -1,0 +1,61 @@
+namespace clot
+
+@derive(std.Eq)
+priv enum Value {
+    Unit,
+    Text { text: str },
+    Record { fields: Map<str, Value> },
+    Variant { tag: str, payload: Vec<Value> },
+    List { items: Vec<Value> },
+    Err { message: str, at: u64 },
+}
+
+priv fn invalid(message: str, at: u64) -> Value {
+    .Err { message: message.clone(), at }
+}
+
+priv fn display(value: Value) -> str {
+    match value {
+        .Unit => "()",
+        .Text(text) => text.clone(),
+        .Err { message, .. } => "Err($message)",
+        .Record(fields) => {
+            let parts: Vec<str> = []
+            for id in fields.keys_view() {
+                if fields.get_view(id) is .Some(field) { parts.push("$id: ${display(field)}") }
+            }
+            let body = std.text.join(parts, ", ")
+            "{ $body }"
+        },
+        .Variant { tag, payload } => {
+            if payload.is_empty() { return tag.clone() }
+            "$tag(${display(payload[0])})"
+        },
+        .List(items) => {
+            let parts: Vec<str> = []
+            for item in items { parts.push(display(item)) }
+            let body = std.text.join(parts, ", ")
+            "[$body]"
+        },
+    }
+}
+
+priv fn as_text(value: Value, at: u64) -> str fails { Diagnostic } {
+    let .Text(text) = value else { fail Diagnostic { at, message: "expected text" } }
+    text.clone()
+}
+
+priv fn split_text(input: str, lines: bool) -> Value {
+    let parts = if lines { input.lines() } else { input.trim().replace("\t", " ").replace("\n", " ").split(" ") }
+    let items: Vec<Value> = []
+    for part in parts {
+        if lines || !part.is_empty() { items.push(.Text(part.clone())) }
+    }
+    .List(items)
+}
+
+priv fn endpoint(list: Value, last: bool, at: u64) -> Value {
+    let .List(items) = list else { return invalid("expected list", at) }
+    if items.is_empty() { return invalid("empty list", at) }
+    items[if last { items.len()-1 } else { 0 }].clone()
+}

@@ -26,20 +26,9 @@ priv fn read_input(source: Source) -> Option<str> needs { std.sys.Stdio } fails 
     .Some(line)
 }
 
-priv fn interpret(program: Checked, move value: str) -> str {
-    for index in program.steps {
-        for rule in program.functions[index].rules {
-            if rule.key is .Some(key) && key != value { continue }
-            value = rule.result.clone()
-            break
-        }
-    }
-    value
-}
-
-priv fn run_pipeline(program: Checked, vm: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn run_vm(program: Checked) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
     let .Some(input) = read_input(program.source)? else { return 1 }
-    let output = if vm { dispatch(lower(program), move input) } else { interpret(program, move input) }
+    let output = dispatch(lower(program), move input)
     output.push("\n")
     std.sys.Stdio.write_out(output)?
     0

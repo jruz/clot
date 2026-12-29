@@ -1,0 +1,38 @@
+namespace clot
+
+priv struct Command { id: Token, args: Vec<str> }
+priv enum Response { Success { output: str }, Failure { message: str } }
+
+priv struct Effects {
+    testing: bool,
+    allowed: Vec<str> = [],
+    mocks: Map<str, Response> = Map.new(),
+}
+
+priv fn execute(command: Command, effects: Effects) -> Response needs { std.sys.Process } fails { Diagnostic } {
+    if effects.mocks.lookup(command.id.text) is .Some(mock) { return mock }
+    if effects.testing && !effects.allowed.contains(command.id.text) {
+        fail problem(command.id, "unmocked command: ${command.id.text}; mock it or pass --allow ${command.id.text}")
+    }
+    let cmd = std.sys.command(command.id.text)
+    cmd.args = command.args.clone()
+    let output = std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { .. } => { return .Failure("${command.id.text} exited unsuccessfully") },
+        std.sys.IoError { .. } => { return .Failure("could not execute ${command.id.text}") },
+    }
+    .Success(output.stdout.clone())
+}
+
+priv fn read_value(at: u64) -> Value needs { std.sys.Stdio } fails { Diagnostic } {
+    let input = read_input(.Line) catch {
+        std.sys.IoError { .. } => { fail Diagnostic { at, message: "cannot read input" } },
+    }
+    let .Some(line) = input else { fail Diagnostic { at, message: "expected a line of text" } }
+    .Text(line)
+}
+
+priv fn print_value(value: str, at: u64) needs { std.sys.Stdio } fails { Diagnostic } {
+    std.sys.Stdio.write_out("$value\n") catch {
+        std.sys.IoError { .. } => { fail Diagnostic { at, message: "cannot write output" } },
+    }
+}

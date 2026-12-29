@@ -1,40 +1,5 @@
 namespace clot
 
-priv enum Op {
-    Literal { text: str },
-    Load { id: str },
-    Bind { id: str },
-    Field { id: str },
-    Other,
-    Classify { addresses: Vec<str> },
-    Call { id: str },
-    Unwrap { at: u64 },
-    Record { fields: Vec<str> },
-    Equal { at: u64 },
-    IsErr { at: u64 },
-}
-
-priv struct Block {
-    locals: Map<str, str> = Map.new(),
-    commands: Vec<Token> = [],
-    ops: Vec<Op> = [],
-}
-
-@derive(Copy)
-priv enum PipelineKind { Json, Dns, Text }
-priv struct Command { id: Token, args: Vec<str>, pipeline: PipelineKind }
-priv enum Body { External { command: Command }, Local { block: Block } }
-priv struct Routine { result: str, body: Body, commands: Vec<Token> }
-priv struct Module {
-    externs: Vec<str> = [],
-    types: Vec<str> = ["String"],
-    classifiers: Map<str, Vec<str>> = Map.new(),
-    routines: Map<str, Routine> = Map.new(),
-}
-priv enum Response { Success { output: str }, Failure { message: str } }
-priv struct Case { title: str, mocks: Map<str, Response>, block: Block }
-priv struct Suite { script: Module, cases: Vec<Case> }
-
 priv fn literal(mut p: Parser) -> str fails { Diagnostic } {
     let t = peek(p)
     if !t.text.starts_with("\"") { fail problem(t, "expected string") }
@@ -68,6 +33,19 @@ priv fn known_type(m: Module, t: Token, ty: str) fails { Diagnostic } {
     if !m.types.contains(ty) { fail problem(t, "undeclared type: $ty") }
 }
 
+priv fn fields(mut p: Parser) -> Map<str, Token> fails { Diagnostic } {
+    expect(mut p, "{")?
+    let schema: Map<str, Token> = Map.new()
+    while !accept(mut p, "}") {
+        let id = name(mut p)?
+        if schema.contains(id.text) { fail problem(id, "duplicate field") }
+        expect(mut p, ":")?
+        schema.insert(id.text.clone(), name(mut p)?)
+        let _ = accept(mut p, ",")
+    }
+    schema
+}
+
 priv fn declaration(mut p: Parser, mut m: Module) fails { Diagnostic } {
     if accept(mut p, "extern") {
         let id = name(mut p)?
@@ -75,114 +53,136 @@ priv fn declaration(mut p: Parser, mut m: Module) fails { Diagnostic } {
         m.externs.push(id.text.clone())
         return
     }
-    let t = peek(p)
-    if accept(mut p, "newtype") {
+    let kind = name(mut p)?
+    let id = peek(p)
+    if m.types.contains(id.text) { fail problem(id, "duplicate type") }
+    if kind.text == "newtype" {
         newtype_ip(mut p)?
-        m.types.push("IpAddress")
-        return
-    }
-    known_type(m, t, "IpAddress")?
-    if accept(mut p, "type") {
-        sequence(mut p, ["Location", "{", "ip", ":", "IpAddress", "city", ":", "String", "country", ":", "String", "}"])?
-        m.types.push("Location")
-        return
-    }
-    sequence(mut p, ["enum", "Provider", "{", "AdGuard", ",", "Other", "(", "IpAddress", ")", "}"])?
-    m.types.push("Provider")
-}
-
-priv fn classifier(mut p: Parser) -> Vec<str> fails { Diagnostic } {
-    let param = name(mut p)?
-    sequence(mut p, [":", "IpAddress", ")", "->", "Provider", "{", "match", param.text.clone(), "{"])?
-    let ips: Vec<str> = [address(mut p)?]
-    while accept(mut p, "|") { ips.push(address(mut p)?) }
-    sequence(mut p, ["=>", "AdGuard", ","])?
-    let other = name(mut p)?
-    sequence(mut p, ["=>", "Other", "(", other.text.clone(), ")", "}", "}"])?
-    ips
-}
-
-priv fn external(mut p: Parser, m: Module, result: str) -> Routine fails { Diagnostic } {
-    let id = name(mut p)?
-    declared(m, id)?
-    let args: Vec<str> = []
-    while peek(p).text != "|" && peek(p).text != "}" {
-        let t = peek(p)
-        if t.text.starts_with("\"") {
-            args.push(literal(mut p)?)
-        } else {
-            if t.text.is_empty() || t.text == "{" { fail problem(t, "expected command argument") }
-            args.push(t.text.clone())
-            p.index += 1
-        }
-    }
-    let pipeline: PipelineKind = .Text
-    if accept(mut p, "|") {
-        if accept(mut p, "from") {
-            expect(mut p, "json")?
-            require_type(id, result, "Location")?
-            pipeline = .Json
-        } else {
-            sequence(mut p, ["lines", "|", "first", "?", "|", "words", "|", "last", "?", "|", "IpAddress", ".", "parse"])?
-            require_type(id, result, "IpAddress")?
-            pipeline = .Dns
-        }
     } else {
-        require_type(id, result, "String")?
+        let _ = name(mut p)?
+        if kind.text == "type" {
+            m.records.insert(id.text.clone(), fields(mut p)?)
+        } else if kind.text == "enum" {
+            expect(mut p, "{")?
+            loop {
+                let tag = name(mut p)?
+                if m.variants.contains(tag.text) { fail problem(tag, "duplicate variant") }
+                let payload: Option<Token> = .None
+                if accept(mut p, "(") {
+                    payload = .Some(name(mut p)?)
+                    expect(mut p, ")")?
+                }
+                m.variants.insert(tag.text.clone(), Variant { owner: id.text.clone(), payload })
+                if !accept(mut p, ",") || peek(p).text == "}" { break }
+            }
+            expect(mut p, "}")?
+        } else { fail problem(kind, "expected declaration") }
     }
-    let command = Command { id: id.clone(), args, pipeline }
-    Routine { result: result.clone(), body: .External(command), commands: [id] }
+    m.types.push(id.text.clone())
 }
 
-priv fn routine(mut p: Parser, mut m: Module) fails { Diagnostic } {
-    let id = name(mut p)?
-    if m.routines.contains(id.text) || m.classifiers.contains(id.text) { fail problem(id, "duplicate function") }
-    expect(mut p, "(")?
-    if !accept(mut p, ")") {
-        known_type(m, id, "Provider")?
-        m.classifiers.insert(id.text.clone(), classifier(mut p)?)
-        return
-    }
-    let result = "Network"
-    if accept(mut p, "->") {
-        sequence(mut p, ["Result", "<"])?
-        let ty = name(mut p)?
-        known_type(m, ty, ty.text)?
-        result = ty.text.clone()
-        expect(mut p, ">")?
-    }
+priv fn skip_body(mut p: Parser) -> u64 fails { Diagnostic } {
+    let start = p.index
     expect(mut p, "{")?
-    let t = peek(p)
-    if t.text != "let" && t.text != "{" && !m.routines.contains(t.text) {
-        m.routines.insert(id.text.clone(), external(mut p, m, result)?)
-    } else {
-        let b = Block {}
-        while accept(mut p, "let") { binding(mut p, m, mut b)? }
-        if accept(mut p, "{") {
-            require_type(t, result, "Network")?
-            record(mut p, m, mut b)?
-        } else {
-            let actual = expression(mut p, m, mut b)?
-            if actual != "Result<$result>" { require_type(t, actual, result)? }
-        }
-        let commands = b.commands.clone()
-        m.routines.insert(id.text.clone(), Routine { result, commands, body: .Local(b) })
+    let depth: u64 = 1
+    while depth > 0 {
+        let t = peek(p)
+        if t.text.is_empty() { fail problem(t, "expected '}'") }
+        if t.text == "{" { depth += 1 }
+        if t.text == "}" { depth -= 1 }
+        p.index += 1
     }
-    expect(mut p, "}")?
+    start
 }
 
-priv fn suite(mut p: Parser) -> Suite fails { Diagnostic } {
-    let script = Module {}
-    let cases: Vec<Case> = []
+priv fn signature(mut p: Parser) -> Signature fails { Diagnostic } {
+    let id = name(mut p)?
+    expect(mut p, "(")?
+    let params: Vec<Parameter> = []
+    let seen: Set<str> = Set.new()
+    while !accept(mut p, ")") {
+        let arg = name(mut p)?
+        if !seen.insert(arg.text.clone()) { fail problem(arg, "duplicate parameter") }
+        expect(mut p, ":")?
+        params.push(Parameter { id: arg, ty: name(mut p)? })
+        if !accept(mut p, ",") {
+            expect(mut p, ")")?
+            break
+        }
+    }
+    if id.text == "main" && !params.is_empty() { fail problem(id, "main takes no arguments") }
+    let output: Option<Token> = .None
+    let result = ""
+    if accept(mut p, "->") {
+        let fallible = accept(mut p, "Result")
+        if fallible { expect(mut p, "<")? }
+        let ty = name(mut p)?
+        result = if fallible { "Result<${ty.text}>" } else { ty.text.clone() }
+        output = .Some(ty)
+        if fallible { expect(mut p, ">")? }
+    }
+    Signature { id, params, output, result, start: skip_body(mut p)? }
+}
+
+priv fn routine(mut p: Parser, mut m: Module, move f: Signature) fails { Diagnostic } {
+    p.index = f.start
+    expect(mut p, "{")?
+    let b = Block {}
+    for arg in f.params {
+        known_type(m, arg.ty, arg.ty.text)?
+        b.locals.insert(arg.id.text.clone(), arg.ty.text.clone())
+    }
+    if f.output is .Some(ty) {
+        known_type(m, ty, ty.text)?
+        b.target = ty.text.clone()
+    }
+    while accept(mut p, "let") { binding(mut p, mut m, mut b)? }
+    let t = peek(p)
+    let actual = expression(mut p, mut m, mut b)?
+    expect(mut p, "}")?
+    if f.result.is_empty() {
+        f.result = if b.fallible && !actual.starts_with("Result<") { "Result<$actual>" } else { actual.clone() }
+        m.signatures.insert(f.id.text.clone(), f.clone())
+    } else {
+        if b.fallible && !f.result.starts_with("Result<") { fail problem(t, "function must return Result") }
+        if f.result != "Result<$actual>" { require_type(t, actual, f.result)? }
+    }
+    m.routines.insert(f.id.text.clone(), b)
+}
+
+priv fn compile(source: str) -> Module fails { Diagnostic } {
+    let p = tokenize(source, true)?
+    let m = Module {}
+    let tests: Vec<u64> = []
+    let functions: Vec<Signature> = []
     while !peek(p).text.is_empty() {
         if accept(mut p, "fn") {
-            routine(mut p, mut script)?
+            let f = signature(mut p)?
+            if m.signatures.contains(f.id.text) || f.id.text == "print" || f.id.text == "read_line" { fail problem(f.id, "duplicate or reserved function") }
+            m.signatures.insert(f.id.text.clone(), f.clone())
+            if f.id.text != "main" { functions.push(f) }
         } else if accept(mut p, "test") {
-            cases.push(test_case(mut p, script)?)
-        } else {
-            declaration(mut p, mut script)?
+            tests.push(p.index)
+            let _ = literal(mut p)?
+            let _ = skip_body(mut p)?
+        } else { declaration(mut p, mut m)? }
+    }
+    for key in m.records.keys_view() {
+        if m.records.get_view(key) is .Some(schema) {
+            for field in schema.keys_view() {
+                if schema.get_view(field) is .Some(ty) { known_type(m, ty, ty.text)? }
+            }
         }
     }
-    if cases.is_empty() { fail problem(peek(p), "no tests found") }
-    Suite { script, cases }
+    for tag in m.variants.keys_view() {
+        if m.variants.get_view(tag) is .Some(v) && v.payload is .Some(ty) { known_type(m, ty, ty.text)? }
+    }
+    if m.signatures.lookup("main") is .Some(entry) { functions.push(entry) }
+    for f in functions { routine(mut p, mut m, f.clone())? }
+    for start in tests {
+        p.index = start
+        let item = test_case(mut p, mut m)?
+        m.cases.push(item)
+    }
+    m
 }

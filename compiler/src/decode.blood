@@ -1,0 +1,37 @@
+namespace clot
+
+priv fn decode_record(output: str, schema: Map<str, Token>, at: u64) -> Value {
+    let bytes = std.bytes.of_str(output)
+    let root = std.json.Cursor.new(bytes)
+    let record: Map<str, Value> = Map.new()
+    let document = root.next_doc() catch {
+        std.json.Bad { .. } => { return invalid("invalid JSON", at) },
+    }
+    let .Some(object) = document else { return invalid("missing JSON object", at) }
+    if !root.at_end() { return invalid("unexpected trailing JSON", at) }
+    for key in schema.keys_view() {
+        let field = object.field(key) catch {
+            std.json.Bad { .. } => { return invalid("missing JSON field: $key", at) },
+        }
+        let text = field.as_str() catch {
+            std.json.Bad { .. } => { return invalid("expected string at $key", at) },
+        }
+        if schema.get_view(key) is .Some(ty) {
+            if ty.text == "IpAddress" {
+                if !valid_ip(text) { return invalid("invalid IPv4 address at $key", at) }
+            } else if ty.text != "String" { return invalid("unsupported JSON field type: ${ty.text}", at) }
+        }
+        record.insert(key.clone(), .Text(text))
+    }
+    .Record(record)
+}
+
+test "Location requires all fields and canonical addresses" {
+    let schema: Map<str, Token> = Map.new()
+    for key in ["ip", "city", "country"] {
+        schema.insert(key.clone(), Token { at: 0, text: if key == "ip" { "IpAddress" } else { "String" } })
+    }
+    assert decode_record(r#"{"ip":"1.2.3.4","country":"DE"}"#, schema, 0) is .Err { .. }
+    assert decode_record(r#"{"ip":"00.2.3.4","city":"Berlin","country":"DE"}"#, schema, 0) is .Err { .. }
+    assert decode_record(r#"{"ip":"1.2.3.4","city":42,"country":"DE"}"#, schema, 0) is .Err { .. }
+}

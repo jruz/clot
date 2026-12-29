@@ -1,99 +1,161 @@
 namespace clot
 
-priv fn field_type(t: Token, owner: str) -> str fails { Diagnostic } {
-    if owner == "Network" && t.text == "dns" { return "Provider" }
-    if owner == "Location" || owner == "Network" {
-        if t.text == "ip" { return "IpAddress" }
-        if t.text == "city" || t.text == "country" { return "String" }
-    }
-    fail problem(t, "unknown field ${t.text} on $owner")
+priv fn instruction(mut b: Block, t: Token, ty: str, move op: Op) -> str {
+    b.ops.push(Expr { at: t.at, ty: ty.clone(), op })
+    ty.clone()
 }
 
-priv fn classify_op(m: Module, mut b: Block, t: Token, input: str) -> str fails { Diagnostic } {
-    let .Some(ips) = m.classifiers.lookup(t.text) else { fail problem(t, "unknown classifier") }
-    require_type(t, input, "IpAddress")?
-    b.ops.push(.Classify(ips))
-    "Provider"
-}
-
-priv fn primary(mut p: Parser, m: Module, mut b: Block) -> str fails { Diagnostic } {
-    if peek(p).text.starts_with("\"") {
-        b.ops.push(.Literal(literal(mut p)?))
-        return "String"
-    }
-    let t = name(mut p)?
-    if t.text == "AdGuard" {
-        known_type(m, t, "Provider")?
-        b.ops.push(.Literal("AdGuard"))
-        return "Provider"
-    }
-    if !accept(mut p, "(") {
-        let .Some(ty) = b.locals.lookup(t.text) else { fail problem(t, "unknown binding: ${t.text}") }
-        b.ops.push(.Load(t.text.clone()))
-        return ty
-    }
-    if t.text == "IpAddress" {
-        known_type(m, t, t.text)?
-        b.ops.push(.Literal(address(mut p)?))
-        expect(mut p, ")")?
-        return "IpAddress"
-    }
-    if t.text == "Other" || m.classifiers.contains(t.text) {
-        let input = expression(mut p, m, mut b)?
-        expect(mut p, ")")?
-        if t.text == "Other" {
-            known_type(m, t, "Provider")?
-            require_type(t, input, "IpAddress")?
-            b.ops.push(.Other)
-            return "Provider"
-        }
-        return classify_op(m, mut b, t, input)?
-    }
-    expect(mut p, ")")?
-    let .Some(f) = m.routines.get_view(t.text) else { fail problem(t, "unknown function: ${t.text}") }
-    for cmd in f.commands {
-        if !b.commands.contains(cmd) { b.commands.push(cmd.clone()) }
-    }
-    b.ops.push(.Call(t.text.clone()))
-    "Result<${f.result}>"
-}
-
-priv fn expression(mut p: Parser, m: Module, mut b: Block) -> str fails { Diagnostic } {
-    let ty = primary(mut p, m, mut b)?
-    let t = peek(p)
-    if accept(mut p, "?") {
-        if !ty.starts_with("Result<") { fail problem(t, "expected Result") }
-        b.ops.push(.Unwrap(t.at))
-        ty = ty[7..ty.len()-1].clone()
-    }
-    if accept(mut p, ".") {
-        let field = name(mut p)?
-        ty = field_type(field, ty)?
-        b.ops.push(.Field(field.text.clone()))
-    }
-    if accept(mut p, "|") { return classify_op(m, mut b, name(mut p)?, ty)? }
-    ty
-}
-
-priv fn binding(mut p: Parser, m: Module, mut b: Block) fails { Diagnostic } {
-    let id = name(mut p)?
-    expect(mut p, "=")?
-    let ty = expression(mut p, m, mut b)?
-    b.locals.insert(id.text.clone(), ty)
-    b.ops.push(.Bind(id.text.clone()))
-}
-
-priv fn record(mut p: Parser, m: Module, mut b: Block) fails { Diagnostic } {
+priv fn record(mut p: Parser, mut m: Module, mut b: Block, t: Token, owner: str) -> str fails { Diagnostic } {
+    expect(mut p, "{")?
+    let schema: Map<str, Token> = Map.new()
     let fields: Vec<str> = []
     while !accept(mut p, "}") {
         let id = name(mut p)?
-        if fields.contains(id.text) { fail problem(id, "duplicate field") }
+        if schema.contains(id.text) { fail problem(id, "duplicate field") }
         expect(mut p, ":")?
-        require_type(id, expression(mut p, m, mut b)?, field_type(id, "Network")?)?
+        let ty = expression(mut p, mut m, mut b)?
+        if !owner.is_empty() { require_type(id, ty, field_type(m, id, owner)?)? }
+        schema.insert(id.text.clone(), Token { at: id.at, text: ty })
         fields.push(id.text.clone())
+        let _ = accept(mut p, ",")
     }
-    if fields.len() != 4 { fail problem(peek(p), "incomplete network record") }
-    b.ops.push(.Record(fields))
+    let kind = owner.clone()
+    if kind.is_empty() {
+        kind = "record@${t.at}"
+        m.records.insert(kind.clone(), schema)
+    } else if m.records.get_view(kind) is .Some(expected) && expected.len() != fields.len() {
+        fail problem(t, "incomplete $kind record")
+    }
+    instruction(mut b, t, kind, .Record(fields))
+}
+
+priv fn field_type(m: Module, t: Token, owner: str) -> str fails { Diagnostic } {
+    if m.records.get_view(owner) is .Some(schema) && schema.lookup(t.text) is .Some(ty) { return ty.text.clone() }
+    fail problem(t, "unknown field ${t.text} on $owner")
+}
+
+priv fn external(mut p: Parser, mut b: Block, t: Token) -> str fails { Diagnostic } {
+    let args: Vec<str> = []
+    while peek(p).text != "|" && peek(p).text != "}" {
+        let arg = peek(p)
+        if arg.text.starts_with("\"") { args.push(literal(mut p)?) } else {
+            if arg.text.is_empty() || arg.text == "{" { fail problem(arg, "expected command argument") }
+            args.push(arg.text.clone())
+            p.index += 1
+        }
+    }
+    b.fallible = true
+    instruction(mut b, t, "String", .External(Command { id: t.clone(), args }))
+}
+
+priv fn call_expr(mut p: Parser, mut m: Module, mut b: Block, f: Signature, t: Token) -> str fails { Diagnostic } {
+    expect(mut p, "(")?
+    for i in 0..f.params.len() {
+        if i > 0 { expect(mut p, ",")? }
+        let arg = peek(p)
+        require_type(arg, expression(mut p, mut m, mut b)?, f.params[i].ty.text)?
+    }
+    expect(mut p, ")")?
+    if f.result.is_empty() { fail problem(t, "forward call needs a declared return type") }
+    instruction(mut b, t, f.result, .Call(t.text.clone()))
+}
+
+priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagnostic } {
+    let t = peek(p)
+    if t.text.starts_with("\"") {
+        return instruction(mut b, t, "String", .Literal(literal(mut p)?))
+    }
+    if t.text == "{" {
+        let owner = if m.records.contains(b.target) { b.target.clone() } else { "" }
+        return record(mut p, mut m, mut b, t, owner)?
+    }
+    let _ = name(mut p)?
+    if t.text == "match" { return match_expr(mut p, mut m, mut b, t)? }
+    if t.text == "read_line" {
+        sequence(mut p, ["(", ")"])?
+        return instruction(mut b, t, "String", .Read)
+    }
+    if t.text == "IpAddress" {
+        known_type(m, t, t.text)?
+        if accept(mut p, ".") {
+            sequence(mut p, ["parse", "("])?
+            require_type(t, expression(mut p, mut m, mut b)?, "String")?
+            expect(mut p, ")")?
+            return instruction(mut b, t, "Result<IpAddress>", .ParseIp)
+        }
+        expect(mut p, "(")?
+        let ip = address(mut p)?
+        expect(mut p, ")")?
+        return instruction(mut b, t, "IpAddress", .Literal(ip))
+    }
+    if b.locals.lookup(t.text) is .Some(ty) { return instruction(mut b, t, ty, .Load(t.text.clone())) }
+    if m.records.contains(t.text) { return record(mut p, mut m, mut b, t, t.text)? }
+    if m.variants.lookup(t.text) is .Some(v) {
+        if v.payload is .Some(ty) {
+            expect(mut p, "(")?
+            require_type(t, expression(mut p, mut m, mut b)?, ty.text)?
+            expect(mut p, ")")?
+        }
+        return instruction(mut b, t, v.owner, .Variant { tag: t.text.clone(), payload: v.payload.is_some() })
+    }
+    if m.signatures.lookup(t.text) is .Some(f) { return call_expr(mut p, mut m, mut b, f, t)? }
+    if m.externs.contains(t.text) { return external(mut p, mut b, t)? }
+    if peek(p).text == "(" { fail problem(t, "unknown function: ${t.text}") }
+    fail problem(t, "unknown binding or undeclared command: ${t.text}")
+}
+
+priv fn stage(mut p: Parser, m: Module, mut b: Block, input: str) -> str fails { Diagnostic } {
+    let t = name(mut p)?
+    if m.signatures.get_view(t.text) is .Some(f) {
+        if f.params.len() != 1 || f.result.is_empty() { fail problem(t, "expected unary function with known result") }
+        require_type(t, input, f.params[0].ty.text)?
+        return instruction(mut b, t, f.result, .Call(t.text.clone()))
+    }
+    if t.text == "first" || t.text == "last" {
+        require_type(t, input, "List<String>")?
+        return instruction(mut b, t, "Result<String>", if t.text == "first" { .First } else { .Last })
+    }
+    require_type(t, input, "String")?
+    if t.text == "lines" { return instruction(mut b, t, "List<String>", .Lines) }
+    if t.text == "words" { return instruction(mut b, t, "List<String>", .Words) }
+    if t.text == "print" { return instruction(mut b, t, "()", .Print) }
+    if t.text == "IpAddress" {
+        known_type(m, t, t.text)?
+        sequence(mut p, [".", "parse"])?
+        return instruction(mut b, t, "Result<IpAddress>", .ParseIp)
+    }
+    if t.text == "from" {
+        expect(mut p, "json")?
+        if !m.records.contains(b.target) { fail problem(t, "from json needs a declared record result") }
+        let schema = b.target.clone()
+        return instruction(mut b, t, "Result<$schema>", .Decode(schema))
+    }
+    fail problem(t, "unknown function: ${t.text}")
+}
+
+priv fn expression(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagnostic } {
+    let ty = primary(mut p, mut m, mut b)?
+    loop {
+        let t = peek(p)
+        if accept(mut p, "?") {
+            if !ty.starts_with("Result<") { fail problem(t, "expected Result") }
+            b.fallible = true
+            ty = instruction(mut b, t, ty[7..ty.len()-1].clone(), .Unwrap)
+        } else if accept(mut p, ".") {
+            let field = name(mut p)?
+            ty = instruction(mut b, field, field_type(m, field, ty)?, .Field(field.text.clone()))
+        } else if accept(mut p, "|") {
+            ty = stage(mut p, m, mut b, ty)?
+        } else { return ty }
+    }
+}
+
+priv fn binding(mut p: Parser, mut m: Module, mut b: Block) fails { Diagnostic } {
+    let id = name(mut p)?
+    expect(mut p, "=")?
+    let ty = expression(mut p, mut m, mut b)?
+    b.locals.insert(id.text.clone(), ty)
+    let _ = instruction(mut b, id, "()", .Bind(id.text.clone()))
 }
 
 priv fn mock_output(mut p: Parser) -> Response fails { Diagnostic } {
@@ -120,7 +182,7 @@ priv fn mock_output(mut p: Parser) -> Response fails { Diagnostic } {
     .Failure(message)
 }
 
-priv fn test_case(mut p: Parser, m: Module) -> Case fails { Diagnostic } {
+priv fn test_case(mut p: Parser, mut m: Module) -> Case fails { Diagnostic } {
     let title = literal(mut p)?
     expect(mut p, "{")?
     let block = Block {}
@@ -131,19 +193,19 @@ priv fn test_case(mut p: Parser, m: Module) -> Case fails { Diagnostic } {
             declared(m, id)?
             mocks.insert(id.text.clone(), mock_output(mut p)?)
         } else if accept(mut p, "let") {
-            binding(mut p, m, mut block)?
+            binding(mut p, mut m, mut block)?
         } else {
             let t = peek(p)
             expect(mut p, "assert")?
-            let ty = expression(mut p, m, mut block)?
+            let ty = expression(mut p, mut m, mut block)?
             if accept(mut p, "is") {
                 expect(mut p, "Err")?
                 if !ty.starts_with("Result<") { fail problem(t, "expected Result") }
-                block.ops.push(.IsErr(t.at))
+                let _ = instruction(mut block, t, "()", .IsErr)
             } else {
                 expect(mut p, "==")?
-                require_type(t, expression(mut p, m, mut block)?, ty)?
-                block.ops.push(.Equal(t.at))
+                require_type(t, expression(mut p, mut m, mut block)?, ty)?
+                let _ = instruction(mut block, t, "()", .Equal)
             }
         }
     }

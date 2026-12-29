@@ -1,0 +1,78 @@
+namespace clot
+
+priv fn match_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token) -> str fails { Diagnostic } {
+    let input = expression(mut p, mut m, mut b)?
+    expect(mut p, "{")?
+    let arms: Vec<Branch> = []
+    let seen: Set<str> = Set.new()
+    let wildcard = false
+    let result = ""
+    while peek(p).text != "}" {
+        let first = peek(p)
+        if wildcard { fail problem(first, "unreachable match arm") }
+        let keys: Vec<str> = []
+        let binding = ""
+        let payload = false
+        let body = Block { locals: b.locals.clone(), target: b.target.clone() }
+        loop {
+            let pattern = peek(p)
+            let key = ""
+            if pattern.text.starts_with("\"") {
+                if input == "IpAddress" { key = address(mut p)? } else {
+                    require_type(pattern, input, "String")?
+                    key = literal(mut p)?
+                }
+            } else if accept(mut p, "_") {
+                wildcard = true
+                break
+            } else {
+                let tag = name(mut p)?
+                let .Some(v) = m.variants.lookup(tag.text) else {
+                    if tag.text.byte(0) >= 'A' && tag.text.byte(0) <= 'Z' { fail problem(tag, "unknown variant") }
+                    binding = tag.text.clone()
+                    body.locals.insert(binding.clone(), input.clone())
+                    wildcard = true
+                    break
+                }
+                require_type(tag, v.owner, input)?
+                key = tag.text.clone()
+                if v.payload is .Some(ty) {
+                    expect(mut p, "(")?
+                    if !accept(mut p, "_") {
+                        binding = name(mut p)?.text.clone()
+                        body.locals.insert(binding.clone(), ty.text.clone())
+                        payload = true
+                    }
+                    expect(mut p, ")")?
+                }
+            }
+            if !seen.insert(key.clone()) { fail problem(pattern, "duplicate match arm") }
+            keys.push(key)
+            if payload || !accept(mut p, "|") { break }
+        }
+        if (wildcard || payload) && keys.len() > (if wildcard { 0 } else { 1 }) { fail problem(first, "binding needs its own arm") }
+        expect(mut p, "=>")?
+        let actual = if body.target == "IpAddress" && peek(p).text.starts_with("\"") {
+            let token = peek(p)
+            instruction(mut body, token, "IpAddress", .Literal(address(mut p)?))
+        } else { expression(mut p, mut m, mut body)? }
+        if result.is_empty() { result = actual.clone() }
+        require_type(first, actual, result)?
+        if body.fallible { b.fallible = true }
+        arms.push(Branch { keys, binding, payload, body })
+        if !accept(mut p, ",") { break }
+    }
+    let end = peek(p)
+    expect(mut p, "}")?
+    if !wildcard {
+        let found = false
+        for tag in m.variants.keys_view() {
+            if m.variants.get_view(tag) is .Some(v) && v.owner == input {
+                found = true
+                if !seen.contains(tag) { fail problem(end, "missing match arm: $tag") }
+            }
+        }
+        if !found { fail problem(end, "missing match arm: _") }
+    }
+    instruction(mut b, t, result, .Match(arms))
+}

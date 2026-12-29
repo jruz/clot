@@ -64,22 +64,36 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             std.sys.Stdio.write_out(formatted)?
             return 0
         }
-        if testing {
-            let tests = compile_tests(source) catch {
+        if testing || (running && args[0] == "run") {
+            let module = compile(source) catch {
                 e => {
                     report(path, source, e)
                     return 1
                 },
             }
-            return run_tests(tests, path, source, allowed)?
+            if testing {
+                if module.cases.is_empty() {
+                    report(path, source, Diagnostic { at: source.len(), message: "no tests found" })
+                    return 1
+                }
+                return run_tests(module, path, source, allowed)?
+            }
+            run_main(module, source.len()) catch {
+                e => {
+                    report(path, source, e)
+                    return 1
+                },
+            }
+            return 0
         }
         let program = checked(source) catch {
             e => {
-                report(path, source, e)
+                let backend = if running { "VM" } else { "C" }
+                report(path, source, Diagnostic { at: e.at, message: "$backend subset: ${e.message}" })
                 return 1
             },
         }
-        if running { return run_pipeline(program, args[0] == "vm")? }
+        if running { return run_vm(program)? }
         std.sys.Stdio.write_out(emit(program))?
         0
     }

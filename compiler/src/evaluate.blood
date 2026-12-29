@@ -1,0 +1,124 @@
+namespace clot
+
+priv struct Raised { value: Value }
+
+priv fn evaluate(m: Module, b: Block, move locals: Map<str, Value>, effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio } fails { Diagnostic } {
+    eval_ops(m, b, move locals, effects, depth) catch {
+        Raised { value } => value,
+        NotFound { .. } => { fail Diagnostic { at: 0, message: "missing operand" } },
+        _ => ?,
+    }
+}
+
+priv fn call(m: Module, id: str, mut stack: Vec<Value>, effects: Effects, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio } fails { Diagnostic, NotFound } {
+    if depth >= 128 { fail Diagnostic { at, message: "call depth exceeded" } }
+    let .Some(f) = m.signatures.get_view(id) else { fail Diagnostic { at, message: "unknown function $id" } }
+    let .Some(body) = m.routines.get_view(id) else { fail Diagnostic { at, message: "missing function body" } }
+    let locals: Map<str, Value> = Map.new()
+    for i in 0..f.params.len() {
+        let param = f.params[f.params.len()-1-i]
+        locals.insert(param.id.text.clone(), stack.pop()?)
+    }
+    evaluate(m, body, move locals, effects, depth+1)?
+}
+
+priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Value>, effects: Effects, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio } fails { Raised, Diagnostic, NotFound } {
+    let key = match input { .Text(s) => s.clone(), .Variant { tag, .. } => tag.clone(), _ => "" }
+    for arm in arms {
+        if !arm.keys.is_empty() && !arm.keys.contains(key) { continue }
+        let scope = locals.clone()
+        if !arm.binding.is_empty() {
+            if arm.payload {
+                let .Variant { payload, .. } = input else { fail Diagnostic { at, message: "expected variant" } }
+                scope.insert(arm.binding.clone(), payload.get(0)?)
+            } else { scope.insert(arm.binding.clone(), input.clone()) }
+        }
+        return eval_ops(m, arm.body, move scope, effects, depth)?
+    }
+    fail Diagnostic { at, message: "no matching pattern" }
+}
+
+priv fn eval_ops(m: Module, b: Block, move locals: Map<str, Value>, effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio } fails { Raised, Diagnostic, NotFound } {
+    let stack: Vec<Value> = []
+    for expr in b.ops {
+        let at = expr.at
+        match expr.op {
+            .Literal(s) => stack.push(.Text(s.clone())),
+            .Load(id) => stack.push(locals.get(id)?),
+            .Bind(id) => locals.insert(id.clone(), stack.pop()?),
+            .Field(id) => {
+                let .Record(fields) = stack.pop()? else { fail Diagnostic { at, message: "expected record" } }
+                stack.push(fields.get(id)?)
+            },
+            .Variant { tag, payload } => {
+                let items: Vec<Value> = []
+                if payload { items.push(stack.pop()?) }
+                stack.push(.Variant { tag: tag.clone(), payload: items })
+            },
+            .Call(id) => {
+                let result = call(m, id, mut stack, effects, depth, at)?
+                stack.push(result)
+            },
+            .Match(arms) => {
+                let input = stack.pop()?
+                stack.push(branch(m, arms, input, locals, effects, depth, at)?)
+            },
+            .Unwrap => {
+                let value = stack.pop()?
+                if value is .Err { .. } { fail Raised { value } }
+                stack.push(value)
+            },
+            .Record(fields) => {
+                let record: Map<str, Value> = Map.new()
+                let start = stack.len()-fields.len()
+                for i in 0..fields.len() { record.insert(fields[i].clone(), stack[start+i].clone()) }
+                for _ in fields { let _ = stack.pop()? }
+                stack.push(.Record(record))
+            },
+            .External(cmd) => match execute(cmd, effects)? {
+                .Failure(message) => { fail Raised { value: invalid(message, at) } },
+                .Success(output) => stack.push(.Text(output.clone())),
+            },
+            .Read => stack.push(read_value(at)?),
+            .Print => {
+                print_value(as_text(stack.pop()?, at)?, at)?
+                stack.push(.Unit)
+            },
+            .ParseIp => {
+                let input = stack.pop()?
+                if valid_ip(as_text(input, at)?) { stack.push(input) } else { stack.push(invalid("invalid IPv4 address", at)) }
+            },
+            .Decode(schema) => {
+                let input = stack.pop()?
+                stack.push(decode_record(as_text(input, at)?, m.records.get(schema)?, at))
+            },
+            .Lines => {
+                let input = stack.pop()?
+                stack.push(split_text(as_text(input, at)?, true))
+            },
+            .Words => {
+                let input = stack.pop()?
+                stack.push(split_text(as_text(input, at)?, false))
+            },
+            .First => {
+                let list = stack.pop()?
+                stack.push(endpoint(list, false, at))
+            },
+            .Last => {
+                let list = stack.pop()?
+                stack.push(endpoint(list, true, at))
+            },
+            .Equal => {
+                let rhs = stack.pop()?
+                let lhs = stack.pop()?
+                if lhs != rhs { fail Diagnostic { at, message: "assertion failed: ${display(lhs)} != ${display(rhs)}" } }
+            },
+            .IsErr => {
+                let value = stack.pop()?
+                if !(value is .Err { .. }) { fail Diagnostic { at, message: "assertion failed: expected Err" } }
+            },
+        }
+    }
+    if stack.is_empty() { return .Unit }
+    stack.pop()?
+}

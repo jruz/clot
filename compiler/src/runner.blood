@@ -1,19 +1,14 @@
 namespace clot
 
-priv fn compile_tests(source: str) -> Suite fails { Diagnostic } {
-    let p = tokenize(source, true)?
-    suite(mut p)?
-}
-
 test "undeclared even in unused functions" {
-    let result = try compile_tests(r#"fn unused() -> Result<String> { echo hello } test "ok" {}"#)
+    let result = try compile(r#"fn unused() -> Result<String> { echo hello } test "ok" {}"#)
     assert result.is_err()
 }
 
-priv fn run_tests(tests: Suite, path: str, source: str, allowed: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn run_tests(tests: Module, path: str, source: str, allowed: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let passed: u64 = 0
     for item in tests.cases {
-        run_case(tests.script, item, allowed) catch {
+        run_case(tests, item, allowed) catch {
             e => {
                 std.sys.Stdio.write_out("FAIL ${item.title}\n")?
                 report(path, source, e)
@@ -28,144 +23,19 @@ priv fn run_tests(tests: Suite, path: str, source: str, allowed: Vec<str>) -> u8
     if failed == 0 { 0 } else { 1 }
 }
 
-priv fn run_case(m: Module, item: Case, allowed: Vec<str>) needs { std.sys.Process } fails { Diagnostic } {
-    for cmd in item.block.commands {
-        if !item.mocks.contains(cmd.text) && !allowed.contains(cmd.text) {
-            fail problem(cmd, "unmocked command: ${cmd.text}; mock it or pass --allow ${cmd.text}")
-        }
-    }
-    let result = evaluate(m, item.block, item.mocks)?
-    if result.failed { fail Diagnostic { at: result.at, message: result.text.clone() } }
+priv fn run_case(m: Module, item: Case, allowed: Vec<str>) needs { std.sys.Process, std.sys.Stdio } fails { Diagnostic } {
+    let effects = Effects { testing: true, allowed: allowed.clone(), mocks: item.mocks.clone() }
+    let result = evaluate(m, item.block, Map.new(), effects, 0)?
+    check_result(result)?
 }
 
-@derive(std.Json)
-priv struct Location { ip: str, city: str, country: str }
-
-priv struct Value {
-    text: str,
-    fields: Map<str, str> = Map.new(),
-    failed: bool = false,
-    at: u64 = 0,
+priv fn check_result(value: Value) fails { Diagnostic } {
+    if value is .Err { at, message } { fail Diagnostic { at, message: message.clone() } }
 }
 
-priv fn execute(command: Command, mocks: Map<str, Response>) -> Response needs { std.sys.Process } {
-    if mocks.lookup(command.id.text) is .Some(mock) { return mock }
-    let cmd = std.sys.command(command.id.text)
-    cmd.args = command.args.clone()
-    let output = std.sys.Process.run(cmd) catch {
-        std.sys.Nonzero { .. } => { return .Failure("${command.id.text} exited unsuccessfully") },
-        std.sys.IoError { .. } => { return .Failure("could not execute ${command.id.text}") },
-    }
-    .Success(output.stdout.clone())
-}
-
-priv fn invalid(message: str) -> Value {
-    Value { text: message.clone(), failed: true }
-}
-
-priv fn decode_location(output: str) -> Value {
-    let info = std.json.decode<Location>(output) catch {
-        std.json.Bad { .. } => { return invalid("expected Location JSON") },
-    }
-    if !valid_ip(info.ip) { return invalid("invalid IPv4 address") }
-    let fields: Map<str, str> = Map.new()
-    fields.insert("ip", info.ip.clone())
-    fields.insert("city", info.city.clone())
-    fields.insert("country", info.country.clone())
-    Value { text: "Location", fields }
-}
-
-test "Location requires all fields and canonical addresses" {
-    assert decode_location(r#"{"ip":"1.2.3.4","country":"DE"}"#).failed
-    assert decode_location(r#"{"ip":"00.2.3.4","city":"Berlin","country":"DE"}"#).failed
-    assert decode_location(r#"{"ip":"1.2.3.4","city":42,"country":"DE"}"#).failed
-}
-
-priv fn decode_dns(output: str) -> Value {
-    let lines = output.lines()
-    if lines.is_empty() { return invalid("missing DNS line") }
-    let words = lines[0].trim().replace("\t", " ").split(" ")
-    if words.is_empty() || !valid_ip(words[words.len()-1]) { return invalid("invalid DNS IPv4 address") }
-    Value { text: words[words.len()-1].clone() }
-}
-
-priv fn invoke(command: Command, mocks: Map<str, Response>) -> Value needs { std.sys.Process } {
-    match execute(command, mocks) {
-        .Failure(message) => invalid(message),
-        .Success(output) => match command.pipeline {
-            .Text => Value { text: output.clone() },
-            .Json => decode_location(output),
-            .Dns => decode_dns(output),
-        },
-    }
-}
-
-priv fn call(m: Module, id: str, mocks: Map<str, Response>) -> Value needs { std.sys.Process } fails { Diagnostic } {
-    let .Some(f) = m.routines.get_view(id) else { fail Diagnostic { at: 0, message: "unknown function $id" } }
-    match f.body {
-        .External(cmd) => invoke(cmd, mocks),
-        .Local(b) => evaluate(m, b, mocks)?,
-    }
-}
-
-priv fn evaluate(m: Module, b: Block, mocks: Map<str, Response>) -> Value needs { std.sys.Process } fails { Diagnostic } {
-    eval_ops(m, b, mocks) catch {
-        NotFound { .. } => { fail Diagnostic { at: 0, message: "missing operand" } },
-        _ => ?,
-    }
-}
-
-priv fn eval_ops(m: Module, b: Block, mocks: Map<str, Response>) -> Value needs { std.sys.Process } fails { Diagnostic, NotFound } {
-    let stack: Vec<Value> = []
-    let locals: Map<str, Value> = Map.new()
-    for op in b.ops {
-        match op {
-            .Literal(s) => stack.push(Value { text: s.clone() }),
-            .Load(id) => stack.push(locals.get(id)?),
-            .Bind(id) => locals.insert(id.clone(), stack.pop()?),
-            .Field(id) => {
-                let record = stack.pop()?
-                stack.push(Value { text: record.fields.get(id)? })
-            },
-            .Other => {
-                let ip = stack.pop()?
-                stack.push(Value { text: "Other(${ip.text})" })
-            },
-            .Classify(ips) => {
-                let ip = stack.pop()?
-                let text = if ips.contains(ip.text) { "AdGuard" } else { "Other(${ip.text})" }
-                stack.push(Value { text })
-            },
-            .Call(id) => stack.push(call(m, id, mocks)?),
-            .Unwrap(at) => {
-                let value = stack.pop()?
-                if value.failed {
-                    value.at = at
-                    return value
-                }
-                stack.push(value)
-            },
-            .Record(fields) => {
-                let record = Value { text: "Network" }
-                for i in 0..fields.len() {
-                    let value = stack.pop()?
-                    record.fields.insert(fields[fields.len()-1-i].clone(), value.text.clone())
-                }
-                stack.push(record)
-            },
-            .Equal(at) => {
-                let rhs = stack.pop()?
-                let lhs = stack.pop()?
-                if lhs.failed != rhs.failed || lhs.text != rhs.text || lhs.fields != rhs.fields {
-                    fail Diagnostic { at, message: "assertion failed: ${lhs.text} != ${rhs.text}" }
-                }
-            },
-            .IsErr(at) => {
-                let value = stack.pop()?
-                if !value.failed { fail Diagnostic { at, message: "assertion failed: expected Err" } }
-            },
-        }
-    }
-    if stack.is_empty() { return Value { text: "()" } }
-    stack.pop()?
+priv fn run_main(m: Module, end: u64) needs { std.sys.Process, std.sys.Stdio } fails { Diagnostic } {
+    let .Some(entry) = m.routines.get_view("main") else { fail Diagnostic { at: end, message: "missing main" } }
+    let result = evaluate(m, entry, Map.new(), Effects { testing: false }, 0)?
+    check_result(result)?
+    if !(result is .Unit) { print_value(display(result), 0)? }
 }

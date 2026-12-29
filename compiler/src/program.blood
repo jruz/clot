@@ -1,0 +1,32 @@
+namespace clot
+
+priv struct Variant { owner: str, payload: Option<Token> }
+priv struct Parameter { id: Token, ty: Token }
+priv struct Signature { id: Token, params: Vec<Parameter>, output: Option<Token>, result: str, start: u64 }
+priv struct Module {
+    externs: Vec<str> = [],
+    types: Vec<str> = ["String"],
+    records: Map<str, Map<str, Token>> = Map.new(),
+    variants: Map<str, Variant> = Map.new(),
+    signatures: Map<str, Signature> = Map.new(),
+    routines: Map<str, Block> = Map.new(),
+    cases: Vec<Case> = [],
+}
+priv struct Case { title: str, mocks: Map<str, Response>, block: Block }
+
+priv enum Op {
+    Literal { text: str }, Load { id: str }, Bind { id: str }, Field { id: str },
+    Variant { tag: str, payload: bool }, Record { fields: Vec<str> },
+    Call { id: str }, Match { arms: Vec<Branch> }, Unwrap,
+    External { command: Command }, Decode { schema: str },
+    Read, Print, ParseIp, Lines, Words, First, Last, Equal, IsErr,
+}
+priv struct Expr { at: u64, ty: str, op: Op }
+priv struct Block {
+    locals: Map<str, str> = Map.new(),
+    target: str = "",
+    fallible: bool = false,
+    ops: Vec<Expr> = [],
+}
+
+priv struct Branch { keys: Vec<str>, binding: str, payload: bool, body: Block }
