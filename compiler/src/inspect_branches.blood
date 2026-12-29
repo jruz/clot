@@ -1,0 +1,62 @@
+namespace clot
+
+priv fn known(value: Value) -> bool {
+    match value {
+        .Unit | .Err { .. } => false,
+        .List(items) => items.all { item => known(item) },
+        .Variant { payload, .. } => payload.all { item => known(item) },
+        .Record(fields) => {
+            for id in fields.keys_view() {
+                if fields.get_view(id) is .Some(field) && !known(field) { return false }
+            }
+            true
+        },
+        _ => true,
+    }
+}
+
+priv fn inspect_match(mut plan: Inspection, graph: Linker, arms: Vec<Branch>, input: Value, locals: Map<str, Value>, depth: u64) -> Value fails { NotFound, Diagnostic } {
+    let resolved = input is .Text(_) || input is .Bool(_) || input is .Variant { .. }
+    let key = match_key(input)
+    let outer = plan.conditional
+    let certain = resolved || arms.len() == 1
+    for arm in arms {
+        if resolved && !arm.keys.is_empty() && !arm.keys.contains(key) { continue }
+        let scope = locals.clone()
+        if !arm.binding.is_empty() {
+            let bound = if arm.payload && input is .Variant { payload, .. } { payload.get(0)? } else { input.clone() }
+            scope.insert(arm.binding.clone(), bound)
+        }
+        plan.conditional = outer || !certain
+        let result = inspect_block(mut plan, graph, arm.body, move scope, depth+1)?
+        plan.conditional = outer
+        if certain { return result }
+        if arm.keys.is_empty() { break }
+    }
+    .Unit
+}
+
+priv fn inspect_transform(mut plan: Inspection, graph: Linker, closure: Closure, input: Value, locals: Map<str, Value>, depth: u64) -> Value fails { NotFound, Diagnostic } {
+    let outer = plan.conditional
+    let scope = locals.clone()
+    let id = closure.parameter.id.text
+    if input is .List(items) && items.len() <= 64 {
+        let output: Vec<Value> = []
+        let complete = true
+        for item in items {
+            scope.insert(id.clone(), item.clone())
+            let result = inspect_block(mut plan, graph, closure.body, scope.clone(), depth+1)?
+            if !closure.filter { output.push(result); continue }
+            if result is .Bool(include) {
+                if include { output.push(item.clone()) }
+            } else { complete = false }
+        }
+        if complete { return .List(output) }
+        return .Unit
+    }
+    plan.conditional = outer || !(input is .List(_))
+    scope.insert(id.clone(), .Unit)
+    let _ = inspect_block(mut plan, graph, closure.body, move scope, depth+1)?
+    plan.conditional = outer
+    .Unit
+}

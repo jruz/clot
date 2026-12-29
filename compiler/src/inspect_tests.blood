@@ -1,0 +1,91 @@
+namespace clot
+
+priv fn preview(source: str) -> Vec<EffectSite> fails { Diagnostic, NotFound } {
+    let graph = Linker {}
+    provide { std.sys.MemFs } { link(mut graph, "main.clot", source)? }
+    let plan = Inspection { args: [], generic: false }
+    let _ = inspect_block(mut plan, graph, graph.program.routines.get("main")?, Map.new(), 0)?
+    plan.sites
+}
+
+test "known comparisons propagate through helpers" {
+    let sites = preview(r#"fn select(x: Bool) -> String { match x { true => "yes", false => "no" } } fn main() { read_file(select(2 != 3))? }"#)?
+    assert sites.len() == 1
+    assert sites[0].target == "yes"
+    assert !sites[0].conditional
+}
+
+test "unknown outer match keeps nested calls conditional" {
+    let sites = preview(r#"fn choose(x: String) -> Result<String> { match x { "a" | "b" => read_file("one"), _ => read_file("other") } } fn main() { let x = match read_line() { "yes" => choose("b")?, _ => choose("c")? } read_file(x)? }"#)?
+    assert sites.len() == 4
+    assert sites[0].target == "stdin"
+    assert !sites[0].conditional
+    assert sites[1].target == "one"
+    assert sites[1].conditional
+    assert sites[2].target == "other"
+    assert sites[2].conditional
+    assert sites[3].target == "<dynamic>"
+    assert !sites[3].conditional
+    assert sites[3].dynamic
+}
+
+test "later unconditional call promotes duplicate site" {
+    let sites = preview(r#"fn load() -> Result<String> { read_file("fixed") } fn main() { let x = match read_line() { "x" => load()?, _ => "" } load()? }"#)?
+    assert sites.len() == 2
+    assert sites[0].target == "stdin"
+    assert !sites[0].conditional
+    assert sites[1].target == "fixed"
+    assert !sites[1].conditional
+}
+
+test "filter and repeated calls retain every target" {
+    let sites = preview(r#"fn load(x: String) -> Result<String> { read_file(x) } fn main() { ["a","b","skip","c","d","e","f"] | filter { x => x != "skip" } | map { x => load(x)? } }"#)?
+    assert sites.len() == 6
+    assert sites[0].target == "a"
+    assert !sites[0].conditional
+    assert sites[1].target == "b"
+    assert !sites[1].conditional
+    assert sites[2].target == "c"
+    assert !sites[2].conditional
+    assert sites[3].target == "d"
+    assert !sites[3].conditional
+    assert sites[4].target == "e"
+    assert !sites[4].conditional
+    assert sites[5].target == "f"
+    assert !sites[5].conditional
+}
+
+test "empty filtered input skips closure" {
+    let sites = preview(r#"fn main() { ["a"] | filter { x => x == "skip" } | map { x => read_file(x)? } }"#)?
+    assert sites.len() == 0
+}
+
+test "parallel closure on unknown list is conditional" {
+    let sites = preview(r#"fn main() { list_dir("src")? | par_map cpu_count() timeout 1000 { path => read_file(path)? } }"#)?
+    assert sites.len() == 2
+    assert sites[0].target == "src"
+    assert !sites[0].conditional
+    assert sites[1].target == "<dynamic>"
+    assert sites[1].conditional
+    assert sites[1].dynamic
+}
+
+test "variant payload reaches selected arm" {
+    let sites = preview(r#"enum File { Path(String), Missing } fn main() { match Path("data") { Path(p) => read_file(p)?, Missing => read_file("fallback")? } }"#)?
+    assert sites.len() == 1
+    assert sites[0].target == "data"
+    assert !sites[0].conditional
+}
+
+test "unknown fields cannot compare equal" {
+    let sites = preview(r#"fn main() { match [read_line()] == [read_line()] { true => read_file("a")?, false => read_file("b")? } }"#)?
+    assert sites.len() == 4
+    assert sites[0].target == "stdin"
+    assert !sites[0].conditional
+    assert sites[1].target == "stdin"
+    assert !sites[1].conditional
+    assert sites[2].target == "a"
+    assert sites[2].conditional
+    assert sites[3].target == "b"
+    assert sites[3].conditional
+}

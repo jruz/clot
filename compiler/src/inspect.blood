@@ -1,12 +1,14 @@
 namespace clot
 
 @derive(std.Json)
-priv struct EffectSite { kind: str, target: str, location: str }
+priv struct EffectSite { kind: str, target: str, location: str, conditional: bool, dynamic: bool }
 
 priv struct Inspection {
     sites: Vec<EffectSite> = [],
-    seen: Set<str> = Set.new(),
-    visits: Map<str, u64> = Map.new(),
+    seen: Map<str, u64> = Map.new(),
+    conditional: bool = false,
+    active: Map<str, u64> = Map.new(),
+    remaining: u64 = 100000,
     args: Vec<str>,
     generic: bool,
 }
@@ -31,19 +33,31 @@ priv fn origin(value: Value) -> str {
 }
 
 priv fn note(mut plan: Inspection, graph: Linker, at: u64, kind: str, name: str) {
-    if !plan.seen.insert("$at:$kind:$name") { return }
+    let key = "$at:$kind:$name"
+    if plan.seen.lookup(key) is .Some(index) {
+        if !plan.conditional { plan.sites[index].conditional = false }
+        return
+    }
     for file in graph.sources {
         if at < file.start || at > file.start + file.source.len() { continue }
         let site = location(file.path, file.source, at-file.start)
-        plan.sites.push(EffectSite { kind: kind.clone(), target: name.clone(), location: site })
+        plan.seen.insert(key.clone(), plan.sites.len())
+        plan.sites.push(EffectSite {
+            kind: kind.clone(), target: name.clone(), location: site,
+            conditional: plan.conditional, dynamic: name == "<dynamic>",
+        })
         return
     }
 }
 
-priv fn inspect_system(mut plan: Inspection, graph: Linker, at: u64, op: SystemOp, mut stack: Vec<Value>) -> Value fails { NotFound } {
+priv fn inspect_system(mut plan: Inspection, graph: Linker, at: u64, op: SystemOp, mut stack: Vec<Value>) -> Value fails { NotFound, Diagnostic } {
     match op {
         .Cli(schema) => {
-            if !plan.generic { return parse_cli(graph.program, graph.program.records.get(schema)?, plan.args, at) }
+            if !plan.generic {
+                let options = parse_cli(graph.program, graph.program.records.get(schema)?, plan.args, at)
+                if options is .Err { message, .. } { fail Diagnostic { at, message: message.clone() } }
+                return options
+            }
         },
         .EnvConfig(schema) => {
             let fields = graph.program.records.get(schema)?
@@ -85,15 +99,17 @@ priv fn inspect_http(mut plan: Inspection, graph: Linker, at: u64, op: HttpOp, m
 priv fn inspect_call(mut plan: Inspection, graph: Linker, id: str, mut stack: Vec<Value>, depth: u64) -> Value fails { NotFound, Diagnostic } {
     let .Some(f) = graph.program.signatures.get_view(id) else { fail NotFound {} }
     let .Some(body) = graph.program.routines.get_view(id) else { fail NotFound {} }
-    let count = if plan.visits.lookup(id) is .Some(n) { n } else { 0 }
+    let count = if plan.active.lookup(id) is .Some(n) { n } else { 0 }
     let locals: Map<str, Value> = Map.new()
     for i in 0..f.params.len() {
         let value = stack.pop()?
-        if count < 4 { locals.insert(f.params[f.params.len()-1-i].id.text.clone(), value) }
+        if count == 0 { locals.insert(f.params[f.params.len()-1-i].id.text.clone(), value) }
     }
-    if count > 4 { return .Unit }
-    plan.visits.insert(id.clone(), count+1)
-    inspect_block(mut plan, graph, body, move locals, depth+1)?
+    if count > 1 { return .Unit }
+    plan.active.insert(id.clone(), count+1)
+    let result = inspect_block(mut plan, graph, body, move locals, depth+1)?
+    plan.active.insert(id.clone(), count)
+    result
 }
 
 priv fn inspect_block(mut plan: Inspection, graph: Linker, b: Block, move locals: Map<str, Value>, depth: u64) -> Value fails { NotFound, Diagnostic } {
@@ -101,6 +117,8 @@ priv fn inspect_block(mut plan: Inspection, graph: Linker, b: Block, move locals
     let stack: Vec<Value> = []
     for expr in b.ops {
         let at = expr.at
+        if plan.remaining == 0 { fail Diagnostic { at, message: "effect inspection limit exceeded" } }
+        plan.remaining -= 1
         let result: Value = match expr.op {
             .Literal(s) => Value.Text(s.clone()),
             .Load(id) => if locals.lookup(id) is .Some(v) { v } else { .Unit },
@@ -115,22 +133,10 @@ priv fn inspect_block(mut plan: Inspection, graph: Linker, b: Block, move locals
                 if stack.pop()? is .Record(fields) && fields.lookup(id) is .Some(field) { field } else { .Unit }
             },
             .Call(id) => inspect_call(mut plan, graph, id, mut stack, depth)?,
-            .Match(arms) => {
-                let _ = stack.pop()?
-                for arm in arms {
-                    let scope = locals.clone()
-                    if !arm.binding.is_empty() { scope.insert(arm.binding.clone(), .Unit) }
-                    let _ = inspect_block(mut plan, graph, arm.body, move scope, depth+1)?
-                }
-                .Unit
-            },
+            .Match(arms) => inspect_match(mut plan, graph, arms, stack.pop()?, locals, depth)?,
             .Transform(closure) => {
                 if closure.tasks.is_some() { let _ = stack.pop()? }
-                let _ = stack.pop()?
-                let scope = locals.clone()
-                scope.insert(closure.parameter.id.text.clone(), .Unit)
-                let _ = inspect_block(mut plan, graph, closure.body, move scope, depth+1)?
-                .Unit
+                inspect_transform(mut plan, graph, closure, stack.pop()?, locals, depth)?
             },
             .External(cmd) => {
                 for _ in 0..cmd.count { let _ = stack.pop()? }
@@ -152,10 +158,19 @@ priv fn inspect_block(mut plan: Inspection, graph: Linker, b: Block, move locals
                 for _ in 0..count { let _ = stack.pop()? }
                 .Unit
             },
-            .Variant { payload, .. } => { if payload { let _ = stack.pop()? }; .Unit },
-            .Compare(_) => { let _ = stack.pop()?; let _ = stack.pop()?; .Unit },
+            .Variant { tag, payload } => {
+                let items: Vec<Value> = []
+                if payload { items.push(stack.pop()?) }
+                .Variant { tag: tag.clone(), payload: items }
+            },
+            .Compare(negate) => {
+                let rhs = stack.pop()?
+                let lhs = stack.pop()?
+                if known(lhs) && known(rhs) { .Bool((lhs == rhs) != negate) } else { .Unit }
+            },
             .Unwrap | .Probe(_) => { continue },
-            .Int(_) | .Bool(_) => .Unit,
+            .Int(n) => .Number(std.json.Number { text: "$n" }),
+            .Bool(flag) => .Bool(flag),
             .ParseIp | .Fail | .Decode { .. } | .Encode | .Lines | .Words | .First | .Last => { let _ = stack.pop()?; .Unit },
             .Mock { .. } | .Called { .. } | .Equal | .IsErr => { fail Diagnostic { at, message: "cannot inspect tests" } },
         }

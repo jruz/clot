@@ -36,8 +36,12 @@ priv fn call(m: Module, id: str, mut stack: Vec<Value>, mut effects: Effects, hi
     evaluate(m, body, move locals, mut effects, hits, depth+1)?
 }
 
+priv fn match_key(input: Value) -> str {
+    match input { .Text(_) | .Bool(_) => display(input), .Variant { tag, .. } => tag.clone(), _ => "" }
+}
+
 priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Raised, Diagnostic, NotFound } {
-    let key = match input { .Text(_) | .Bool(_) => display(input), .Variant { tag, .. } => tag.clone(), _ => "" }
+    let key = match_key(input)
     for arm in arms {
         if !arm.keys.is_empty() && !arm.keys.contains(key) { continue }
         let scope = locals.clone()

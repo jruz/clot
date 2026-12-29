@@ -81,11 +81,13 @@ priv fn inspect_entry(graph: Linker, f: Signature, locals: Map<str, Value>, args
         std.sys.Stdio.write_out("${std.json.encode(plan.sites)}\n")?
         return false
     }
-    let text = "Potential effects (all branches; external commands are opaque):\n"
+    let text = "Effect preview (external commands are opaque):\n"
     for site in plan.sites {
         let name = std.json.encode(site.target)
         let where = std.json.encode(site.location)
-        text.push("  ${site.kind}  $name  $where\n")
+        let certainty = if site.conditional { "Conditional" } else { "Expected" }
+        let label = if site.dynamic { "<dynamic>" } else { name.clone() }
+        text.push("  $certainty  ${site.kind}  $label  $where\n")
     }
     text.push("${plan.sites.len()} potential effects. No script effects executed.")
     if !(review.mode is .Confirm) { std.sys.Stdio.write_out("$text\n")?; return false }

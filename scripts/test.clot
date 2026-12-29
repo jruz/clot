@@ -154,6 +154,76 @@ fn check_modules(file: String) -> Result<String> {
     test "wrong interface" { mock status = report }""", "replacement missing function")
 }
 
+type PreviewSite {
+  kind: String
+  target: String
+  location: String
+  conditional: Bool
+  dynamic: Bool
+}
+
+fn decode_preview(report: String) -> Result<List<PreviewSite>> {
+  report | from json
+}
+
+fn check_previews(file: String) -> Result<String> {
+  let fixture = write_file(file, """extern touch
+fn save(path: String) -> Result<String> {
+  let saved = write_file(path, "hidden-body")?
+  path
+}
+fn main(path: String, --apply: Bool) {
+  let selected = match apply {
+    true => save(path)?,
+    false => read_file(path)?
+  }
+  let started = exec(["touch", "tmp/hidden-command"])
+  let response = http_get("https://example.invalid/hidden-path?hidden-query", [HttpHeader { name: "X-Test", value: "hidden-header" }])?
+  let value = env("CLOT_PREVIEW")?
+  match value == "hidden-value" {
+    true => read_file(value)?,
+    false => read_file("fallback")?
+  }
+}""")?
+  let generic = exec(["env", "./bin/clot", "--effects", file])
+  let branches = require(generic | contains "Conditional  WRITE  <dynamic>", generic)?
+  let read = exec(["env", "./bin/clot", "--dry-run", file, "--", "tmp/preview-target"])
+  let expected = require(read | contains "Expected  READ  \"tmp/preview-target\"", read)?
+  let skipped = require(read | contains "WRITE" == false, read)?
+  let unknown = require(read | contains "Conditional  READ  <dynamic>", read)?
+  let origin = require(read | contains "Expected  GET  \"https://example.invalid\"", read)?
+  let report = exec(["env", "CLOT_PREVIEW=hidden-value", "./bin/clot", "--dry-run", "run", file, "--json", "--", "tmp/preview-target", "--apply"])
+  let sites = decode_preview(report)?
+  let expected_targets = sites | filter { site => site.conditional == false } | map { site => site.target }
+  let resolved = require(expected_targets == ["tmp/preview-target", "touch", "https://example.invalid", "CLOT_PREVIEW", "stdout"], report)?
+  let conditional = sites | filter { site => site.conditional } | map { site => site.target }
+  let branches_reported = require(conditional == ["<dynamic>", "fallback"], report)?
+  let dynamic = sites | filter { site => site.dynamic } | map { site => site.kind }
+  let flags = require(dynamic == ["READ"], report)?
+  let writes = sites | filter { site => site.kind == "WRITE" } | map { site => site.target }
+  let write = require(writes == ["tmp/preview-target"], report)?
+  let private = require([generic, read, report] | join "" | contains "hidden-" == false, "preview disclosed private data")?
+  let rejected = capture(["env", "./bin/clot", "--dry-run", file, "--", "tmp/preview-target", "--unknown"])
+  let bad_args = expect_failure(rejected, "unknown preview option")?
+  let denied = capture_in(["env", "./bin/clot", "--confirm", file, "--", "tmp/preview-target", "--apply"], ".", "yes\n")
+  let terminal = expect_failure(denied, "piped confirmation")?
+  let cancelled = require(denied.stderr | contains "confirmation requires a terminal", denied.stderr)?
+  let untouched = require(path_exists("tmp/preview-target")? == false, "preview wrote file")?
+  require(path_exists("tmp/hidden-command")? == false, "preview executed touch")
+}
+
+fn check_task_preview() -> Result<String> {
+  let task = exec(["env", "./bin/clot", "--dry-run", "coverage", "not-a-script"])
+  let resolved = require(task | contains "Expected  EXEC  \"env\"", task)?
+  let missing = capture(["env", "./bin/clot", "--dry-run", "coverage"])
+  let rejected = expect_failure(missing, "missing task argument")?
+  let source = "examples/flac-to-mp3.clot"
+  let plan = exec(["env", "./bin/clot", "--dry-run", source, "--", "--file", "/music"])
+  let skipped = require(plan | contains "ffmpeg" == false, plan)?
+  let apply = exec(["env", "./bin/clot", "--dry-run", source, "--", "--file", "/music", "--execute"])
+  require(apply | contains "Conditional  EXEC  \"ffmpeg\"", apply)
+}
+
 fn main() {
   let dns = read_file("examples/dns.clot")?
   let plain = check_dns(dns)?
@@ -164,5 +234,7 @@ fn main() {
   let mocks = check_mocks(file)?
   let coverage = check_coverage(file)?
   let modules = check_modules(file)?
+  let previews = check_previews(file)?
+  let tasks = check_task_preview()?
   exec(["rm", file])
 }
