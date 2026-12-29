@@ -1,15 +1,17 @@
 {
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
   outputs =
     { nixpkgs, ... }:
     let
       pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      bloodTag = "v0.0.26";
+      bloodHash = "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6";
       blood = pkgs.stdenvNoCC.mkDerivation rec {
         pname = "blood";
-        version = "0.0.26";
+        version = pkgs.lib.removePrefix "v" bloodTag;
         src = pkgs.fetchurl {
-          url = "https://github.com/anomalyco/blood/releases/download/v${version}/blood-${version}-linux-x86_64.tar.gz";
-          hash = "sha256-SNhVlUCDERKuNdVpnbmQ7sUXZWbu6OOsKVBf005iweY=";
+          url = "https://github.com/anomalyco/blood/releases/download/${bloodTag}/blood-${version}-linux-x86_64.tar.gz";
+          sha256 = bloodHash;
         };
         sourceRoot = ".";
         nativeBuildInputs = [
@@ -84,6 +86,16 @@
         ln -s clang $out/libexec/clang-${pkgs.lib.versions.major pkgs.clang.version}
         makeWrapper ${blood}/libexec/blood/blood $out/bin/blood --prefix PATH : $out/libexec
       '';
+      shellHook = ''
+        echo "Clot Development Shell"
+        echo "────────────────────────────────"
+        printf "  %-15s %s\n" \
+          "channel:" "nixos-${pkgs.lib.trivial.release}" \
+          "clot:" "${pkgs.stdenv.hostPlatform.system} (static)" \
+          "blood:" "${blood.version}" \
+          "clang:" "${pkgs.clang.version}" \
+          "tree-sitter:" "${pkgs.tree-sitter.version}"
+      '';
       development = with pkgs; [
         devBlood
         worktrees
@@ -110,9 +122,16 @@
         default = clot;
       };
       devShells.x86_64-linux.default = pkgs.mkShell {
+        inherit shellHook;
         packages = development;
       };
       devShells.x86_64-linux.bench = pkgs.mkShell {
+        shellHook = shellHook + ''
+          printf "  %-15s %s\n" \
+            "ocaml:" "${pkgs.ocaml.version}" \
+            "rustc:" "${pkgs.rustc.version}" \
+            "hyperfine:" "${pkgs.hyperfine.version}"
+        '';
         packages =
           development
           ++ (with pkgs; [
