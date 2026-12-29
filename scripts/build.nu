@@ -1,4 +1,4 @@
-use lib/targets.nu [SYSTEM ARTIFACT DIST_DIR MANIFEST valid-version release-manifest]
+use lib/targets.nu [SYSTEM ASSET ARTIFACT DIST_DIR MANIFEST valid-version release-manifest]
 
 def main [
     version: string
@@ -15,11 +15,11 @@ def main [
 
     ^just compiler-static
     mkdir $DIST_DIR
-    let digest = (^sandbox --network none -- sh -c 'exec bin/clot-musl run scripts/artifact.clot -- --source bin/clot-musl --destination "$1"' sh $ARTIFACT
-        | str trim)
-    let manifest = (release-manifest $version)
-    if $digest != ($manifest.platforms | get $SYSTEM | get hash) {
-        error make {msg: 'Clot artifact hash differs from the release manifest'}
+    let manifest = (^sandbox --network none -- ./bin/clot-musl run scripts/artifact.clot --
+        --source bin/clot-musl --destination $ARTIFACT --version $version --asset $ASSET
+        | from json)
+    if $manifest != (release-manifest $version) {
+        error make {msg: 'Clot manifest does not match the static release artifact'}
     }
     print $"Runtime libraries: ($manifest.platforms | get $SYSTEM | get runtimeLibraries | to json --raw)"
     ($manifest

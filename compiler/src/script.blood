@@ -53,11 +53,17 @@ priv fn known_type(m: Module, t: Token, ty: str) fails { Diagnostic } {
     if !m.types.contains(ty) { fail problem(t, "undeclared type: $ty") }
 }
 
+priv fn field_name(mut p: Parser) -> Token fails { Diagnostic } {
+    let t = peek(p)
+    if !t.text.starts_with("\"") { return name(mut p)? }
+    Token { at: t.at, text: literal(mut p)? }
+}
+
 priv fn fields(mut p: Parser) -> Map<str, Token> fails { Diagnostic } {
     expect(mut p, "{")?
     let schema: Map<str, Token> = Map.new()
     while !accept(mut p, "}") {
-        let id = name(mut p)?
+        let id = field_name(mut p)?
         if schema.contains(id.text) { fail problem(id, "duplicate field") }
         expect(mut p, ":")?
         schema.insert(id.text.clone(), type_ref(mut p)?)

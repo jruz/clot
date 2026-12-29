@@ -26,6 +26,10 @@ compiler-static:
     sandbox --workdir /app/compiler -- blood build --release \
         --target x86_64-unknown-linux-musl -o ../bin/clot-musl
 
+ci-check:
+    just check
+    just package 0.0.0
+
 [positional-arguments]
 package version:
     nu scripts/build.nu "$1"

@@ -16,7 +16,7 @@ const CONFIG_TYPES = {
 }
 
 const RUNTIME_COMMANDS = {
-    clot: [rustc cargo ocamlc ocamlopt blood cc hyperfine sh time ./bin/clot]
+    clot: [rustc cargo ocamlc ocamlopt blood cc hyperfine sh time ./bin/clot ./bin/clot-musl]
 }
 
 const BUILT_RUNTIMES = [clot]

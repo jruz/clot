@@ -15,7 +15,7 @@ priv fn record(mut p: Parser, mut m: Module, mut b: Block, t: Token, owner: str)
     let schema: Map<str, Token> = Map.new()
     let fields: Vec<str> = []
     while !accept(mut p, "}") {
-        let id = name(mut p)?
+        let id = field_name(mut p)?
         if schema.contains(id.text) { fail problem(id, "duplicate field") }
         expect(mut p, ":")?
         let ty = if owner.is_empty() {
@@ -201,7 +201,7 @@ priv fn pipeline_expr(mut p: Parser, mut m: Module, mut b: Block) -> str fails {
             b.fallible = true
             ty = instruction(mut b, t, ty[7..ty.len()-1].clone(), .Unwrap)
         } else if accept(mut p, ".") {
-            let field = name(mut p)?
+            let field = field_name(mut p)?
             ty = instruction(mut b, field, field_type(m, field, ty)?, .Field(field.text.clone()))
         } else if accept(mut p, "|") {
             ty = stage(mut p, mut m, mut b, ty)?

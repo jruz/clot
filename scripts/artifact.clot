@@ -1,10 +1,26 @@
 type Artifact {
   source: String
   destination: String
+  version: String
+  asset: String
+}
+
+type Binary {
+  asset: String
+  hash: String
+  runtimeLibraries: List<String>
 }
 
 fn main() {
   let binary = cli(Artifact)?
   let installed = install_executable(binary.source, binary.destination)?
-  sha256_sri(binary.destination)?
+  let platform = Binary {
+    asset: binary.asset
+    hash: sha256_sri(binary.destination)?
+    runtimeLibraries: []
+  }
+  {
+    version: binary.version
+    platforms: { "x86_64-linux": platform }
+  } | to json
 }

@@ -9,4 +9,4 @@ steps:
     environment:
       REVISION: ${CI_COMMIT_SHA}
     commands:
-      - nix develop --no-update-lock-file --command nu scripts/ci-check.nu
+      - nix develop --no-update-lock-file --command just ci-check
