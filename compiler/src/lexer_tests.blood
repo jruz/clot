@@ -1,0 +1,42 @@
+namespace clot
+
+test "script URL stops at a pipe and comments end at a newline" {
+    let result = try tokenize("https://example.test/a|lines // ignored\nfirst", true)
+    let expected: Vec<Token> = [
+        Token { at: 0, text: "https://example.test/a" },
+        Token { at: 22, text: "|" },
+        Token { at: 23, text: "lines" },
+        Token { at: 40, text: "first" },
+        Token { at: 45, text: "" },
+    ]
+    assert result is .Ok(p) && p.tokens == expected
+}
+
+test "unsupported escape points to the escaped byte after UTF-8" {
+    let result = try lex(r#""é\q""#)
+    assert result is .Err(Diagnostic { at: 4, message: "unsupported escape" })
+}
+
+test "unfinished multiline string points to its opening delimiter" {
+    let result = try tokenize("  \"\"\"one\ntwo", true)
+    assert result is .Err(Diagnostic { at: 2, message: "unterminated multiline string" })
+}
+
+test "bounded numbers accept both limits and consume exactly one token" {
+    let limits: Vec<u64> = [1, 16]
+    for n in limits {
+        let p = Parser { tokens: [Token { at: 3, text: "$n" }], index: 0 }
+        let result = try bounded_number(mut p, "workers", 16)
+        assert result is .Ok(value) && value == n
+        assert p.index == 1
+    }
+}
+
+test "invalid bounds leave the parser at the offending token" {
+    for input in ["0", "17", "-1", "18446744073709551616"] {
+        let p = Parser { tokens: [Token { at: 3, text: input.clone() }], index: 0 }
+        let result = try bounded_number(mut p, "workers", 16)
+        assert result is .Err(Diagnostic { at: 3, message: "expected workers between 1 and 16" })
+        assert p.index == 0
+    }
+}
