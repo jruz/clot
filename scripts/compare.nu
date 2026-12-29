@@ -1,11 +1,10 @@
 use std/assert
 
 def summarize [result: record]: nothing -> record {
-    let times = $result.times | sort
     {
         command: $result.command
         median_ms: ($result.median * 1000 | math round --precision 3)
-        p95_ms: ($times.28 * 1000 | math round --precision 3)
+        max_ms: ($result.max * 1000 | math round --precision 3)
     }
 }
 
@@ -42,7 +41,7 @@ def measure-build [host: string]: nothing -> table {
     let workdir = $"/app/($dir)/($path)"
     mkdir ($dir | path join bin) ($dir | path join tmp)
     let edit = $"sh -c 'echo >> ($spec.entry)'"
-    (^sandbox --workdir $workdir -- hyperfine --warmup 5 --runs 30 --shell none
+    (^sandbox --workdir $workdir -- hyperfine --warmup 1 --runs 5 --shell none
         --export-json /app/tmp/build.json
         --prepare $spec.prepare --prepare $edit
         --command-name clean $spec.build --command-name edit $spec.build)
@@ -89,7 +88,7 @@ def measure [tree: path]: nothing -> table {
     ^sandbox ./bin/clot examples/dns.clot out> tmp/dns.c
     ^sandbox cc -std=c11 -O2 tmp/dns.c -o tmp/dns
     assert equal ("100.64.0.2\n" | ^sandbox sh -c tmp/dns | str trim) AdGuard
-    (^sandbox hyperfine --warmup 5 --runs 30 --shell none
+    (^sandbox hyperfine --warmup 1 --runs 5 --shell none
         --input tmp/input --export-json tmp/measure.json
         './bin/clot examples/dns.clot'
         './bin/clot tmp/large.clot'
