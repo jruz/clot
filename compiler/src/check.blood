@@ -1,0 +1,106 @@
+namespace clot
+
+priv struct Rule { key: Option<str>, result: str }
+priv struct Matcher { id: str, input: str, output: str, rules: Vec<Rule> }
+priv struct Checked { source: Source, functions: Vec<Matcher>, steps: Vec<u64> }
+
+priv fn check_type(program: Program, id: Token) fails { Diagnostic } {
+    if id.text == "String" || (id.text == "IpAddress" && program.has_ip) { return }
+    if program.enums.contains(id.text) { return }
+    fail problem(id, "unknown type: ${id.text}")
+}
+
+priv fn constant(program: Program, token: Token, expected: str) -> str fails { Diagnostic } {
+    let value = token.text
+    if value.starts_with("\"") {
+        if expected == "IpAddress" && !valid_ip(value[1..value.len() - 1]) {
+            fail problem(token, ip_error(value))
+        }
+        if expected == "String" || expected == "IpAddress" {
+            return std.json.decode<str>(value) catch {
+                std.json.Bad { .. } => { fail problem(token, "invalid string") },
+            }
+        }
+    } else if program.enums.get_view(expected) is .Some(items) {
+        for i in 0..items.len() {
+            if items[i] == value { return "$i" }
+        }
+    }
+    if program.enums.get_view(expected) is .Some(items) {
+        let choices = std.text.join(items, ", ")
+        fail problem(token, "expected $expected, found $value; use one of: $choices")
+    }
+    fail problem(token, "expected $expected, found $value; use a quoted literal")
+}
+
+priv fn missing_arm(f: Function, pattern: str) -> Diagnostic {
+    problem(f.match_end, "missing match arm: $pattern; add '$pattern => ...' returning ${f.output.text}")
+}
+
+priv fn exhaustive(program: Program, f: Function, seen: Set<str>) fails { Diagnostic } {
+    if seen.contains("_") { return }
+    let .Some(items) = program.enums.get_view(f.input.text) else {
+        fail missing_arm(f, "_")
+    }
+    for item in items {
+        if !seen.contains(item) { fail missing_arm(f, item) }
+    }
+}
+
+priv fn check_function(program: Program, f: Function) -> Matcher fails { Diagnostic } {
+    check_type(program, f.input)?
+    check_type(program, f.output)?
+    let rules: Vec<Rule> = []
+    let seen: Set<str> = Set.new()
+    for arm in f.arms {
+        let pattern = arm.pattern
+        if seen.contains("_") { fail problem(pattern, "unreachable match arm") }
+        if !seen.insert(pattern.text.clone()) { fail problem(pattern, "duplicate match arm") }
+        let result = constant(program, arm.result, f.output.text)?
+        let key: Option<str> = if pattern.text == "_" { .None } else {
+            .Some(constant(program, pattern, f.input.text)?)
+        }
+        rules.push(Rule { key, result })
+    }
+    exhaustive(program, f, seen)?
+    Matcher { id: f.id.text.clone(), input: f.input.text.clone(), output: f.output.text.clone(), rules }
+}
+
+priv fn unknown_step(program: Program, step: Token, kind: str) -> Diagnostic {
+    let choices: Vec<str> = []
+    for f in program.functions {
+        if f.input.text == kind { choices.push(f.id.text.clone()) }
+    }
+    let message = "unknown function: ${step.text}"
+    if choices.is_empty() { return problem(step, "$message; define a function taking $kind") }
+    let names = std.text.join(choices, ", ")
+    problem(step, "$message; functions accepting $kind: $names")
+}
+
+priv fn checked(source: str) -> Checked fails { Diagnostic } {
+    let parser = lex(source)?
+    let program = parse(mut parser)?
+    let functions: Vec<Matcher> = []
+    for f in program.functions { functions.push(check_function(program, f)?) }
+    let steps: Vec<u64> = []
+    let pipeline = program.pipeline
+    let kind = "String"
+    if !(pipeline.source is .Line) {
+        if !program.has_ip { fail problem(pipeline.start, "undeclared IpAddress") }
+        kind = "IpAddress"
+    }
+    if pipeline.source is .Address(literal) {
+        constant(program, literal, kind)?
+    }
+    for step in pipeline.steps {
+        let .Some(index) = program.indices.lookup(step.text) else {
+            fail unknown_step(program, step, kind)
+        }
+        let f = program.functions[index]
+        if kind != f.input.text { fail problem(step, "${step.text}: expected ${f.input.text}, found $kind from the previous pipeline stage") }
+        steps.push(index)
+        kind = f.output.text.clone()
+    }
+    if kind != "String" { fail problem(pipeline.sink, "print expects String, found $kind; convert $kind to String before print") }
+    Checked { source: pipeline.source.clone(), functions, steps }
+}

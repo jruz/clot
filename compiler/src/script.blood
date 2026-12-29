@@ -1,0 +1,188 @@
+namespace clot
+
+priv enum Op {
+    Literal { text: str },
+    Load { id: str },
+    Bind { id: str },
+    Field { id: str },
+    Other,
+    Classify { addresses: Vec<str> },
+    Call { id: str },
+    Unwrap { at: u64 },
+    Record { fields: Vec<str> },
+    Equal { at: u64 },
+    IsErr { at: u64 },
+}
+
+priv struct Block {
+    locals: Map<str, str> = Map.new(),
+    commands: Vec<Token> = [],
+    ops: Vec<Op> = [],
+}
+
+@derive(Copy)
+priv enum PipelineKind { Json, Dns, Text }
+priv struct Command { id: Token, args: Vec<str>, pipeline: PipelineKind }
+priv enum Body { External { command: Command }, Local { block: Block } }
+priv struct Routine { result: str, body: Body, commands: Vec<Token> }
+priv struct Module {
+    externs: Vec<str> = [],
+    types: Vec<str> = ["String"],
+    classifiers: Map<str, Vec<str>> = Map.new(),
+    routines: Map<str, Routine> = Map.new(),
+}
+priv enum Response { Success { output: str }, Failure { message: str } }
+priv struct Case { title: str, mocks: Map<str, Response>, block: Block }
+priv struct Suite { script: Module, cases: Vec<Case> }
+
+priv fn literal(mut p: Parser) -> str fails { Diagnostic } {
+    let t = peek(p)
+    if !t.text.starts_with("\"") { fail problem(t, "expected string") }
+    p.index += 1
+    if t.text.starts_with("\"\"\"") { return t.text[3..t.text.len()-3].clone() }
+    std.json.decode<str>(t.text) catch {
+        std.json.Bad { .. } => { fail problem(t, "invalid string") },
+    }
+}
+
+priv fn address(mut p: Parser) -> str fails { Diagnostic } {
+    let t = peek(p)
+    let ip = literal(mut p)?
+    if !valid_ip(ip) { fail problem(t, ip_error(t.text)) }
+    ip
+}
+
+priv fn sequence(mut p: Parser, parts: Vec<str>) fails { Diagnostic } {
+    for part in parts { expect(mut p, part)? }
+}
+
+priv fn require_type(t: Token, actual: str, expected: str) fails { Diagnostic } {
+    if actual != expected { fail problem(t, "expected $expected, found $actual") }
+}
+
+priv fn declared(m: Module, t: Token) fails { Diagnostic } {
+    if !m.externs.contains(t.text) { fail problem(t, "undeclared command: ${t.text}") }
+}
+
+priv fn known_type(m: Module, t: Token, ty: str) fails { Diagnostic } {
+    if !m.types.contains(ty) { fail problem(t, "undeclared type: $ty") }
+}
+
+priv fn declaration(mut p: Parser, mut m: Module) fails { Diagnostic } {
+    if accept(mut p, "extern") {
+        let id = name(mut p)?
+        if m.externs.contains(id.text) { fail problem(id, "duplicate extern") }
+        m.externs.push(id.text.clone())
+        return
+    }
+    let t = peek(p)
+    if accept(mut p, "newtype") {
+        newtype_ip(mut p)?
+        m.types.push("IpAddress")
+        return
+    }
+    known_type(m, t, "IpAddress")?
+    if accept(mut p, "type") {
+        sequence(mut p, ["Location", "{", "ip", ":", "IpAddress", "city", ":", "String", "country", ":", "String", "}"])?
+        m.types.push("Location")
+        return
+    }
+    sequence(mut p, ["enum", "Provider", "{", "AdGuard", ",", "Other", "(", "IpAddress", ")", "}"])?
+    m.types.push("Provider")
+}
+
+priv fn classifier(mut p: Parser) -> Vec<str> fails { Diagnostic } {
+    let param = name(mut p)?
+    sequence(mut p, [":", "IpAddress", ")", "->", "Provider", "{", "match", param.text.clone(), "{"])?
+    let ips: Vec<str> = [address(mut p)?]
+    while accept(mut p, "|") { ips.push(address(mut p)?) }
+    sequence(mut p, ["=>", "AdGuard", ","])?
+    let other = name(mut p)?
+    sequence(mut p, ["=>", "Other", "(", other.text.clone(), ")", "}", "}"])?
+    ips
+}
+
+priv fn external(mut p: Parser, m: Module, result: str) -> Routine fails { Diagnostic } {
+    let id = name(mut p)?
+    declared(m, id)?
+    let args: Vec<str> = []
+    while peek(p).text != "|" && peek(p).text != "}" {
+        let t = peek(p)
+        if t.text.starts_with("\"") {
+            args.push(literal(mut p)?)
+        } else {
+            if t.text.is_empty() || t.text == "{" { fail problem(t, "expected command argument") }
+            args.push(t.text.clone())
+            p.index += 1
+        }
+    }
+    let pipeline: PipelineKind = .Text
+    if accept(mut p, "|") {
+        if accept(mut p, "from") {
+            expect(mut p, "json")?
+            require_type(id, result, "Location")?
+            pipeline = .Json
+        } else {
+            sequence(mut p, ["lines", "|", "first", "?", "|", "words", "|", "last", "?", "|", "IpAddress", ".", "parse"])?
+            require_type(id, result, "IpAddress")?
+            pipeline = .Dns
+        }
+    } else {
+        require_type(id, result, "String")?
+    }
+    let command = Command { id: id.clone(), args, pipeline }
+    Routine { result: result.clone(), body: .External(command), commands: [id] }
+}
+
+priv fn routine(mut p: Parser, mut m: Module) fails { Diagnostic } {
+    let id = name(mut p)?
+    if m.routines.contains(id.text) || m.classifiers.contains(id.text) { fail problem(id, "duplicate function") }
+    expect(mut p, "(")?
+    if !accept(mut p, ")") {
+        known_type(m, id, "Provider")?
+        m.classifiers.insert(id.text.clone(), classifier(mut p)?)
+        return
+    }
+    let result = "Network"
+    if accept(mut p, "->") {
+        sequence(mut p, ["Result", "<"])?
+        let ty = name(mut p)?
+        known_type(m, ty, ty.text)?
+        result = ty.text.clone()
+        expect(mut p, ">")?
+    }
+    expect(mut p, "{")?
+    let t = peek(p)
+    if t.text != "let" && t.text != "{" && !m.routines.contains(t.text) {
+        m.routines.insert(id.text.clone(), external(mut p, m, result)?)
+    } else {
+        let b = Block {}
+        while accept(mut p, "let") { binding(mut p, m, mut b)? }
+        if accept(mut p, "{") {
+            require_type(t, result, "Network")?
+            record(mut p, m, mut b)?
+        } else {
+            let actual = expression(mut p, m, mut b)?
+            if actual != "Result<$result>" { require_type(t, actual, result)? }
+        }
+        let commands = b.commands.clone()
+        m.routines.insert(id.text.clone(), Routine { result, commands, body: .Local(b) })
+    }
+    expect(mut p, "}")?
+}
+
+priv fn suite(mut p: Parser) -> Suite fails { Diagnostic } {
+    let script = Module {}
+    let cases: Vec<Case> = []
+    while !peek(p).text.is_empty() {
+        if accept(mut p, "fn") {
+            routine(mut p, mut script)?
+        } else if accept(mut p, "test") {
+            cases.push(test_case(mut p, script)?)
+        } else {
+            declaration(mut p, mut script)?
+        }
+    }
+    if cases.is_empty() { fail problem(peek(p), "no tests found") }
+    Suite { script, cases }
+}

@@ -1,0 +1,91 @@
+namespace clot
+
+priv struct Diagnostic { at: u64, message: str }
+
+priv fn report(path: str, source: str, error: Diagnostic) needs { std.sys.Stdio } {
+    let line: u64 = 1
+    let column: u64 = 1
+    for c in source[0..error.at].chars() {
+        if c == 10 {
+            line += 1
+            column = 1
+        } else {
+            column += 1
+        }
+    }
+    let start = error.at
+    while start > 0 && source.byte(start - 1) != '\n' { start -= 1 }
+    let end = error.at
+    while end < source.len() && source.byte(end) != '\n' && source.byte(end) != '\r' { end += 1 }
+    let padding = ""
+    for c in source[start..error.at].chars() { padding.push(if c == 9 { "\t" } else { " " }) }
+    std.sys.Stdio.eprintln("$path:$line:$column: ${error.message}\n${source[start..end]}\n$padding^")
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let testing = args.len() >= 2 && args[0] == "test"
+        let formatting = args.len() == 2 && args[0] == "fmt"
+        let running = args.len() == 2 && (args[0] == "run" || args[0] == "vm")
+        let allowed: Vec<str> = []
+        let path = if testing || running || formatting { args[1].clone() } else if args.len() == 1 {
+            args[0].clone()
+        } else {
+            std.sys.Stdio.eprintln("usage: clot [run|vm|fmt] FILE | clot test FILE [--allow COMMAND]...")
+            return 1
+        }
+        let i: u64 = 2
+        while i < args.len() {
+            if args[i] != "--allow" || i + 1 == args.len() {
+                std.sys.Stdio.eprintln("expected --allow COMMAND")
+                return 1
+            }
+            allowed.push(args[i+1].clone())
+            i += 2
+        }
+        let source = std.sys.Fs.read_text(path) catch {
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("$path: expected UTF-8")
+                return 1
+            },
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("$path: cannot read source")
+                return 1
+            },
+        }
+        if formatting {
+            let formatted = format_dns(source) catch {
+                e => {
+                    report(path, source, e)
+                    return 1
+                },
+            }
+            std.sys.Stdio.write_out(formatted)?
+            return 0
+        }
+        if testing {
+            let tests = compile_tests(source) catch {
+                e => {
+                    report(path, source, e)
+                    return 1
+                },
+            }
+            return run_tests(tests, path, source, allowed)?
+        }
+        let program = checked(source) catch {
+            e => {
+                report(path, source, e)
+                return 1
+            },
+        }
+        if running { return run_pipeline(program, args[0] == "vm")? }
+        std.sys.Stdio.write_out(emit(program))?
+        0
+    }
+}
+
+test "pipeline type mismatch" {
+    let result = try checked("enum Foo { A } fn label(x: Foo) -> String { match x { A => \"a\" } } fn main() { read_line() | label | print }")
+    assert result.is_err()
+}

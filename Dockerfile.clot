@@ -4,3 +4,4 @@ ADD --checksum=sha256:48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e
 RUN mkdir /opt/blood && tar -xzf /tmp/blood.tar.gz -C /opt/blood && rm /tmp/blood.tar.gz
 ENV PATH="/opt/blood:$PATH"
 RUN rustup component add rustfmt clippy
+RUN apt-get update && apt-get install -y --no-install-recommends tcc && rm -rf /var/lib/apt/lists/*

@@ -1,0 +1,58 @@
+namespace clot
+
+priv fn spacing(previous: str, current: str, depth: u64) -> str {
+    if current == "}" && depth > 0 { return if depth == 1 { "\n" } else { "\n  " } }
+    if depth == 1 && (previous == "{" || previous == "}") { return "\n  " }
+    if depth == 2 && (previous == "{" || previous == ",") { return "\n    " }
+    if previous == "(" || previous == "." || "().?:,".contains(current) { return "" }
+    " "
+}
+
+priv fn format_dns(source: str) -> str fails { Diagnostic } {
+    let p = lex(source)?
+    let _ = parse(mut p)?
+    let output = ""
+    let previous = ""
+    let end: u64 = 0
+    let depth: u64 = 0
+    let declaration = true
+    let inline = false
+    for token in p.tokens {
+        let word = token.text
+        let gap = source[end..token.at].trim()
+        if word.is_empty() && gap.is_empty() { break }
+        if declaration {
+            if !output.is_empty() { output.push("\n\n") }
+            inline = word == "enum"
+        }
+        if !gap.is_empty() {
+            if !declaration { output.push("\n") }
+            let indent = if depth == 2 { "    " } else if depth == 1 { "  " } else { "" }
+            for line in gap.lines() {
+                output.push("$indent${line.trim()}\n")
+            }
+            if word.is_empty() { return output }
+            output.push(if word != "}" { indent } else if depth == 2 { "  " } else { "" })
+        } else if !declaration {
+            output.push(spacing(previous, word, depth))
+        }
+        output.push(word)
+        if !inline {
+            if word == "{" { depth += 1 }
+            if word == "}" { depth -= 1 }
+        }
+        declaration = depth == 0 && (word == "}" || (previous == "where" && word == "valid_ip"))
+        previous = word.clone()
+        end = token.at + word.len()
+    }
+    output.push("\n")
+    output
+}
+
+test "format in source order without decoding literals" {
+    let input = r#"fn main(){read_line()|print} enum E{A,B} fn f(x:E)->String{match x{_=>"é  \t\""}}"#
+    let result = format_dns(input)?
+    assert result.starts_with("fn main() {\n  read_line() | print\n}\n\nenum E { A, B }")
+    assert result.contains(r#"_ => "é  \t\"""#)
+    assert format_dns(result)? == result
+}

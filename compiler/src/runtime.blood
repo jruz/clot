@@ -1,0 +1,50 @@
+namespace clot
+
+priv fn line_reader() -> str {
+    """
+    static char *read_line(void) {
+        size_t len = 0, cap = 128;
+        char *s = malloc(cap);
+        if (!s) return NULL;
+        int c;
+        while ((c = getchar()) != EOF && c != '\\n') {
+            if (c == 0) goto invalid;
+            if (len + 1 == cap) {
+                if (cap > (size_t)-1 / 2) goto invalid;
+                cap *= 2;
+                char *next = realloc(s, cap);
+                if (!next) goto invalid;
+                s = next;
+            }
+            s[len++] = (char)c;
+        }
+        if (ferror(stdin) || (c == EOF && !len)) goto invalid;
+        if (c == '\\n' && len && s[len-1] == '\\r') --len;
+        s[len] = 0;
+        return s;
+    invalid:
+        free(s);
+        return NULL;
+    }
+
+    """
+}
+
+priv fn ip_validator() -> str {
+    """
+    static int valid_ip(const char *p) {
+        for (int i = 0; i < 4; ++i) {
+            if (i && *p++ != '.') return 0;
+            if (*p < '0' || *p > '9') return 0;
+            if (*p == '0' && p[1] >= '0' && p[1] <= '9') return 0;
+            int value = 0;
+            while (*p >= '0' && *p <= '9') {
+                value = value * 10 + (*p++ - '0');
+                if (value > 255) return 0;
+            }
+        }
+        return *p == 0;
+    }
+
+    """
+}

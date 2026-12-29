@@ -1,0 +1,1 @@
+Package { name: "clot", entry: "clot.main" }

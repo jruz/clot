@@ -1,0 +1,151 @@
+namespace clot
+
+priv fn field_type(t: Token, owner: str) -> str fails { Diagnostic } {
+    if owner == "Network" && t.text == "dns" { return "Provider" }
+    if owner == "Location" || owner == "Network" {
+        if t.text == "ip" { return "IpAddress" }
+        if t.text == "city" || t.text == "country" { return "String" }
+    }
+    fail problem(t, "unknown field ${t.text} on $owner")
+}
+
+priv fn classify_op(m: Module, mut b: Block, t: Token, input: str) -> str fails { Diagnostic } {
+    let .Some(ips) = m.classifiers.lookup(t.text) else { fail problem(t, "unknown classifier") }
+    require_type(t, input, "IpAddress")?
+    b.ops.push(.Classify(ips))
+    "Provider"
+}
+
+priv fn primary(mut p: Parser, m: Module, mut b: Block) -> str fails { Diagnostic } {
+    if peek(p).text.starts_with("\"") {
+        b.ops.push(.Literal(literal(mut p)?))
+        return "String"
+    }
+    let t = name(mut p)?
+    if t.text == "AdGuard" {
+        known_type(m, t, "Provider")?
+        b.ops.push(.Literal("AdGuard"))
+        return "Provider"
+    }
+    if !accept(mut p, "(") {
+        let .Some(ty) = b.locals.lookup(t.text) else { fail problem(t, "unknown binding: ${t.text}") }
+        b.ops.push(.Load(t.text.clone()))
+        return ty
+    }
+    if t.text == "IpAddress" {
+        known_type(m, t, t.text)?
+        b.ops.push(.Literal(address(mut p)?))
+        expect(mut p, ")")?
+        return "IpAddress"
+    }
+    if t.text == "Other" || m.classifiers.contains(t.text) {
+        let input = expression(mut p, m, mut b)?
+        expect(mut p, ")")?
+        if t.text == "Other" {
+            known_type(m, t, "Provider")?
+            require_type(t, input, "IpAddress")?
+            b.ops.push(.Other)
+            return "Provider"
+        }
+        return classify_op(m, mut b, t, input)?
+    }
+    expect(mut p, ")")?
+    let .Some(f) = m.routines.get_view(t.text) else { fail problem(t, "unknown function: ${t.text}") }
+    for cmd in f.commands {
+        if !b.commands.contains(cmd) { b.commands.push(cmd.clone()) }
+    }
+    b.ops.push(.Call(t.text.clone()))
+    "Result<${f.result}>"
+}
+
+priv fn expression(mut p: Parser, m: Module, mut b: Block) -> str fails { Diagnostic } {
+    let ty = primary(mut p, m, mut b)?
+    let t = peek(p)
+    if accept(mut p, "?") {
+        if !ty.starts_with("Result<") { fail problem(t, "expected Result") }
+        b.ops.push(.Unwrap(t.at))
+        ty = ty[7..ty.len()-1].clone()
+    }
+    if accept(mut p, ".") {
+        let field = name(mut p)?
+        ty = field_type(field, ty)?
+        b.ops.push(.Field(field.text.clone()))
+    }
+    if accept(mut p, "|") { return classify_op(m, mut b, name(mut p)?, ty)? }
+    ty
+}
+
+priv fn binding(mut p: Parser, m: Module, mut b: Block) fails { Diagnostic } {
+    let id = name(mut p)?
+    expect(mut p, "=")?
+    let ty = expression(mut p, m, mut b)?
+    b.locals.insert(id.text.clone(), ty)
+    b.ops.push(.Bind(id.text.clone()))
+}
+
+priv fn record(mut p: Parser, m: Module, mut b: Block) fails { Diagnostic } {
+    let fields: Vec<str> = []
+    while !accept(mut p, "}") {
+        let id = name(mut p)?
+        if fields.contains(id.text) { fail problem(id, "duplicate field") }
+        expect(mut p, ":")?
+        require_type(id, expression(mut p, m, mut b)?, field_type(id, "Network")?)?
+        fields.push(id.text.clone())
+    }
+    if fields.len() != 4 { fail problem(peek(p), "incomplete network record") }
+    b.ops.push(.Record(fields))
+}
+
+priv fn mock_output(mut p: Parser) -> Response fails { Diagnostic } {
+    if accept(mut p, "=>") { return .Success(literal(mut p)?) }
+    sequence(mut p, ["{", "status", ":"])?
+    let t = peek(p)
+    let status = std.num.parse_u64(t.text) catch {
+        _ => { fail problem(t, "expected exit status") },
+    }
+    p.index += 1
+    let message = "exit status $status"
+    let output = ""
+    while !accept(mut p, "}") {
+        if accept(mut p, "stderr") {
+            expect(mut p, ":")?
+            message.push(": ")
+            message.push(literal(mut p)?)
+        } else {
+            sequence(mut p, ["stdout", ":"])?
+            output = literal(mut p)?
+        }
+    }
+    if status == 0 { return .Success(output) }
+    .Failure(message)
+}
+
+priv fn test_case(mut p: Parser, m: Module) -> Case fails { Diagnostic } {
+    let title = literal(mut p)?
+    expect(mut p, "{")?
+    let block = Block {}
+    let mocks: Map<str, Response> = Map.new()
+    while !accept(mut p, "}") {
+        if accept(mut p, "mock") {
+            let id = name(mut p)?
+            declared(m, id)?
+            mocks.insert(id.text.clone(), mock_output(mut p)?)
+        } else if accept(mut p, "let") {
+            binding(mut p, m, mut block)?
+        } else {
+            let t = peek(p)
+            expect(mut p, "assert")?
+            let ty = expression(mut p, m, mut block)?
+            if accept(mut p, "is") {
+                expect(mut p, "Err")?
+                if !ty.starts_with("Result<") { fail problem(t, "expected Result") }
+                block.ops.push(.IsErr(t.at))
+            } else {
+                expect(mut p, "==")?
+                require_type(t, expression(mut p, m, mut block)?, ty)?
+                block.ops.push(.Equal(t.at))
+            }
+        }
+    }
+    Case { title, mocks, block }
+}

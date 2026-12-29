@@ -1,0 +1,29 @@
+namespace clot
+
+priv fn ip_error(value: str) -> str {
+    "invalid IPv4 literal: $value; expected four dot-separated decimal numbers from 0 to 255 without leading zeros"
+}
+
+priv fn valid_ip(ip: str) -> bool {
+    let parts = ip.split(".")
+    if parts.len() != 4 { return false }
+    for part in parts {
+        if part.is_empty() || part.len() > 3 { return false }
+        if part.len() > 1 && part.starts_with("0") { return false }
+        let value: u64 = 0
+        for i in 0..part.len() {
+            let c = part.byte(i)
+            if !digit(c) { return false }
+            value = value * 10 + (c - '0').to_u64()
+        }
+        if value > 255 { return false }
+    }
+    true
+}
+
+test "canonical IPv4" {
+    assert valid_ip("0.10.255.1")
+    for bad in ["1.2.3", "1.2.3.4.", "1..2.3", "01.2.3.4", "1.2.3.256", "x.y.z.a"] {
+        assert !valid_ip(bad)
+    }
+}
