@@ -2,6 +2,14 @@
 
 Record the original invocation, working directory, required environment **names**, input format, output streams, exit status and side effects. Keep the original in place. Start with a scratch copy and non-sensitive fixtures. If the original mutates state, derive expected behavior from source or recorded outputs rather than running it.
 
+## Preserve command arguments
+
+Quote hyphenated values: `git hook run "post-merge"`. An unquoted `post-merge` can become two arguments.
+
+Mock the executable with `mock git => "checked"`. Count calls to its Clot wrapper with `assert called checks() == 1`.
+
+Check output byte for byte. Returning `""` can emit a newline. A command pipeline can drop stderr on success or turn a child exit code of 7 into 1. Use `capture` to inspect all three channels before deciding whether the port is equivalent.
+
 | Source pattern | Clot starting point |
 | --- | --- |
 | Shell positional parameter or TypeScript argument parser | Typed `main` parameters; compare generated help with the original flags |
