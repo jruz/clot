@@ -21,7 +21,7 @@ fn expect_prefix(stderr: String, pattern: String) -> Result<String> {
 }
 
 fn build(path: String) -> Result<String> {
-  let source = exec(["env", "./bin/clot", path])
+  let source = exec(["env", "./bin/clot", "emit-c", path])
   let saved = write_file("tmp/dns.c", source)?
   exec(["cc", "-std=c11", "-pedantic-errors", "-O2", "tmp/dns.c", "-o", "tmp/dns"])
 }
@@ -35,7 +35,7 @@ fn classify(input: String, label: String) -> Result<String> {
 
 fn reject(source: String, diagnostic: String) -> Result<String> {
   let saved = write_file("tmp/error.clot", source)?
-  let result = capture(["env", "./bin/clot", "tmp/error.clot"])
+  let result = capture(["env", "./bin/clot", "emit-c", "tmp/error.clot"])
   let rejected = expect_failure(result, diagnostic)?
   let location = expect_prefix(result.stderr, "tmp/error[.]clot:[1-9][0-9]*:[1-9][0-9]*: ")?
   require(result.stderr | contains diagnostic, [diagnostic, result.stderr] | join "\n")
@@ -187,7 +187,7 @@ fn main(path: String, --apply: Bool) {
 }""")?
   let generic = exec(["env", "./bin/clot", "--effects", file])
   let branches = require(generic | contains "Conditional  WRITE  <dynamic>", generic)?
-  let read = exec(["env", "./bin/clot", "--dry-run", file, "--", "tmp/preview-target"])
+  let read = exec(["env", "./bin/clot", "--dry-run", file, "tmp/preview-target"])
   let expected = require(read | contains "Expected  READ  \"tmp/preview-target\"", read)?
   let skipped = require(read | contains "WRITE" == false, read)?
   let unknown = require(read | contains "Conditional  READ  <dynamic>", read)?
@@ -203,9 +203,9 @@ fn main(path: String, --apply: Bool) {
   let writes = sites | filter { site => site.kind == "WRITE" } | map { site => site.target }
   let write = require(writes == ["tmp/preview-target"], report)?
   let private = require([generic, read, report] | join "" | contains "hidden-" == false, "preview disclosed private data")?
-  let rejected = capture(["env", "./bin/clot", "--dry-run", file, "--", "tmp/preview-target", "--unknown"])
+  let rejected = capture(["env", "./bin/clot", "--dry-run", file, "tmp/preview-target", "--unknown"])
   let bad_args = expect_failure(rejected, "unknown preview option")?
-  let denied = capture_in(["env", "./bin/clot", "--confirm", file, "--", "tmp/preview-target", "--apply"], ".", "yes\n")
+  let denied = capture_in(["env", "./bin/clot", "--confirm", file, "tmp/preview-target", "--apply"], ".", "yes\n")
   let terminal = expect_failure(denied, "piped confirmation")?
   let cancelled = require(denied.stderr | contains "confirmation requires a terminal", denied.stderr)?
   let untouched = require(path_exists("tmp/preview-target")? == false, "preview wrote file")?
@@ -228,9 +228,9 @@ fn check_task_preview() -> Result<String> {
   let missing = capture(["env", "./bin/clot", "--dry-run", "coverage"])
   let rejected = expect_failure(missing, "missing task argument")?
   let source = "examples/flac-to-mp3.clot"
-  let plan = exec(["env", "./bin/clot", "--dry-run", source, "--", "--file", "/music"])
+  let plan = exec(["env", "./bin/clot", "--dry-run", source, "--file", "/music"])
   let skipped = require(plan | contains "ffmpeg" == false, plan)?
-  let apply = exec(["env", "./bin/clot", "--dry-run", source, "--", "--file", "/music", "--execute"])
+  let apply = exec(["env", "./bin/clot", "--dry-run", source, "--file", "/music", "--execute"])
   require(apply | contains "Conditional  EXEC  \"ffmpeg\"", apply)
 }
 
