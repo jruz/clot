@@ -9,6 +9,7 @@ priv struct HttpFailure { message: str }
 priv struct Request { priv raw: u64 }
 
 priv shareable extern service Transport {
+    fn captures(input: std.ffi.CStr, pattern: std.ffi.CStr, mut offsets: [u64]) -> i64 = "clot_regex_captures"
     fn open() -> Option<Request> = "clot_http_new"
     fn header(r: Request, line: std.ffi.CStr) -> bool = "clot_http_header"
     fn send(r: Request, url: std.ffi.CStr, post: bool, body: [u8], mut fields_size: u64, mut body_size: u64) -> u64 = "clot_http_send"

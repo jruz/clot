@@ -1,7 +1,7 @@
 namespace clot
 
 @derive(Copy)
-priv enum TextStage { Trim, Lowercase, Sort, Split, Join, Contains, StartsWith, EndsWith, Replace }
+priv enum TextStage { Trim, Lowercase, Sort, Split, Join, Contains, StartsWith, EndsWith, Replace, RegexCaptures }
 
 priv fn text_stage(id: str) -> Option<TextStage> {
     match id {
@@ -13,6 +13,7 @@ priv fn text_stage(id: str) -> Option<TextStage> {
         "contains" => .Some(.Contains),
         "starts_with" => .Some(.StartsWith),
         "ends_with" => .Some(.EndsWith),
+        "regex_captures" => .Some(.RegexCaptures),
         "replace" => .Some(.Replace),
         _ => .None,
     }
@@ -31,6 +32,7 @@ priv fn text_transform(mut p: Parser, mut m: Module, mut b: Block, t: Token, inp
     if parens { expect(mut p, ")")? }
     let output = match op {
         .Trim | .Lowercase | .Join | .Replace => "String",
+        .RegexCaptures => "Result<List<String>>",
         .Split | .Sort => "List<String>",
         .Contains | .StartsWith | .EndsWith => "Bool",
     }
@@ -44,7 +46,7 @@ priv fn text_parts(list: Value, at: u64) -> Vec<str> fails { Diagnostic } {
     parts
 }
 
-priv fn apply_text(op: TextStage, mut stack: Vec<Value>, at: u64) -> Value fails { Diagnostic, NotFound } {
+priv fn apply_text(op: TextStage, mut stack: Vec<Value>, at: u64) -> Value needs { Transport } fails { Diagnostic, NotFound } {
     let last = stack.pop()?
     match op {
         .Trim => .Text(as_text(last, at)?.trim()),
@@ -64,6 +66,7 @@ priv fn apply_text(op: TextStage, mut stack: Vec<Value>, at: u64) -> Value fails
             for item in input.split(as_text(last, at)?) { items.push(.Text(item.clone())) }
             .List(items)
         },
+        .RegexCaptures => regex_captures(as_text(stack.pop()?, at)?, as_text(last, at)?, at),
         .Replace => {
             let pattern = as_text(stack.pop()?, at)?
             let input = as_text(stack.pop()?, at)?
