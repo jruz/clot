@@ -2,13 +2,28 @@
 
 Record the original invocation, working directory, required environment **names**, input format, output streams, exit status and side effects. Keep the original in place. Start with a scratch copy and non-sensitive fixtures. If the original mutates state, derive expected behavior from source or recorded outputs rather than running it.
 
-## Preserve command arguments
+## Compare command behavior
 
-Quote hyphenated values: `git hook run "post-merge"`. An unquoted `post-merge` can become two arguments.
+| Probe | Published `clot` v0.3.0 | Checkout `bin/clot` |
+| --- | --- | --- |
+| Bare `post-merge` in a command | Two arguments: `post`, `-merge` | One argument: `post-merge` |
+| Final value `""` | One newline | Zero bytes |
+| Successful command in a pipeline | Drops child stderr | Forwards child stderr separately from stdout |
+| Uncaught command failure with status 7 | Clot exits 1 | Clot exits 7 |
 
-Mock the executable with `mock git => "checked"`. Count calls to its Clot wrapper with `assert called checks() == 1`.
+For both builds, write `git hook run "post-merge"`. To check argument boundaries without running a hook, save this as `args.clot`:
 
-Check output byte for byte. Returning `""` can emit a newline. A command pipeline can drop stderr on success or turn a child exit code of 7 into 1. Use `capture` to inspect all three channels before deciding whether the port is equivalent.
+```clot
+extern printf
+
+fn main() {
+  printf "<%s>" post-merge -n --show-current
+}
+```
+
+Run `clot run args.clot` and `bin/clot run args.clot` from the checkout. Expect `<post><-merge><-n><--show-current>` and `<post-merge><-n><--show-current>` respectively. Quote `"post-merge"` and both should print the second line.
+
+Use `capture` when the script must decide how to handle a failure. Both builds return `stdout`, `stderr` and `status` as fields without forwarding stderr or exiting with the child’s status. An uncaught failure can add a Clot diagnostic even when the exit code matches.
 
 | Source pattern | Clot starting point |
 | --- | --- |

@@ -119,6 +119,8 @@
           <li>Test the transformation separately from file access. Preview effects before switching callers. Keep the old command available until the outputs and failure behavior agree.</li>
         </ol>
         <h3>Move from v0.3.0 to the local tools</h3>
+        <p>Quote <code>"post-merge"</code> to pass one command argument on both builds. Published v0.3.0 splits the bare word into <code>post</code> and <code>-merge</code>. Local <code>bin/clot</code> keeps it intact.</p>
+        <p>Local <code>bin/clot</code> writes no bytes for a final <code>""</code> instead of a newline. It forwards successful commands’ stderr and preserves an uncaught child exit code such as 7 instead of returning 1. On both builds, use <code>capture</code> to inspect stdout, stderr and status yourself.</p>
         <p>Keep the installed <code>clot</code> on your path. In the repository root on x86-64 Linux, enter the development shell and build the compiler:</p>
         <pre><code>nix develop
 clot build</code></pre>

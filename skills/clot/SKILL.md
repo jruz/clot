@@ -7,6 +7,8 @@ description: Write, test, and debug Clot scripts and tasks.clot recipes. Use whe
 
 Target published `clot` v0.3.0 unless the project requires another build. Check `command -v clot` and the project pin; v0.3.0 treats `--version` as a task name. In the Clot checkout, invoke `bin/clot` explicitly for unreleased `doc` and `diff`. A local pass alone does not establish release compatibility.
 
+When porting commands, quote `"post-merge"` for v0.3.0 compatibility. Compare argument boundaries, stdout bytes, stderr and exit status on the target binary. See the [migration comparison](references/migration.md#compare-command-behavior) before relying on local fixes.
+
 | Goal | Read |
 | --- | --- |
 | Parse JSON, transform lists, import modules, mock I/O | [Language and tests](references/language.md) |

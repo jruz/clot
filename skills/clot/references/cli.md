@@ -33,6 +33,8 @@ Look for the external command and stdout effect. Review conditional effects too.
 
 ## Unreleased: checkout bin/clot only
 
+Check the local build with `bin/clot --version`. Its [command and output behavior](migration.md#compare-command-behavior) also differs from published v0.3.0.
+
 From the Clot repository root, substitute paths to your files:
 
 ```sh
