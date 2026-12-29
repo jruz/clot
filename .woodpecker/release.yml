@@ -17,4 +17,7 @@ steps:
       - >-
         nix develop --no-update-lock-file --command gh release create "v$RELEASE_VERSION"
         --repo "$CI_REPO" --target "$CI_COMMIT_SHA" --generate-notes
-        target/dist/clot-linux-x86_64 target/dist/release.json
+        --notes "Linux binaries are static. macOS 15+ builds are ad-hoc signed, not notarized, and have not been run on macOS."
+        target/dist/clot-linux-x86_64 target/dist/clot-linux-aarch64
+        target/dist/clot-macos-x86_64 target/dist/clot-macos-aarch64
+        target/dist/release.json

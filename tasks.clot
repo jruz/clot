@@ -3,7 +3,6 @@ import "./scripts/worktrees" as trees
 extern blood
 extern env
 extern nix
-extern objdump
 extern jq
 extern fd
 extern ln
@@ -106,29 +105,43 @@ fn valid_version(version: String) -> Result<String> {
   exec(["jq", "-en", "--arg", "v", version, "$v | test(\"^(0|[1-9][0-9]*)([.](0|[1-9][0-9]*)){2}$\")"])
 }
 
-pub fn verify_package(version: String) -> Result<String> {
-  let valid = valid_version(version)?
-  let asset = "clot-linux-x86_64"
+fn verify_binary(asset: String, format: String, darwin: Bool) -> Result<String> {
   let binary = path_join("target/dist", asset)
-  let headers = exec(["objdump", "--private-headers", binary])
-  let static = capture_in(["jq", "-Res", "test(\"file format elf64-x86-64\") and (test(\"^[[:space:]]*(INTERP|NEEDED)[[:space:]]\"; \"m\") | not)"], ".", headers)
-  match static.status == 0 {
-    false => "Expected a static x86-64 Linux binary" | fail,
-    true => verify_hash(binary, asset, version)?
+  let headers = env("llvm-objdump", "--private-headers", binary)
+  let expected = ["file format ", format] | join ""
+  let check = match darwin {
+    true => "contains($format) and contains(\"LC_CODE_SIGNATURE\") and (contains(\"/nix/store/\") | not)",
+    false => "contains($format) and (test(\"^[[:space:]]*(INTERP|NEEDED)[[:space:]]\"; \"m\") | not)"
+  }
+  let inspected = capture_in(["jq", "-Res", "--arg", "format", expected, check], ".", headers)
+  match inspected.status == 0 {
+    false => ["Unexpected executable format or dependencies: ", asset, inspected.stderr] | join "" | fail,
+    true => nix("hash", "file", "--type", "sha256", binary) | trim
   }
 }
 
-fn verify_hash(binary: String, asset: String, version: String) -> Result<String> {
-  let hash = exec(["env", "nix", "hash", "file", "--type", "sha256", binary]) | trim
-  let schema = """. == [{version: $version, platforms: {"x86_64-linux": {asset: $asset, hash: $hash, runtimeLibraries: []}}}]"""
-  let verified = exec(["jq", "-es", "--arg", "version", version, "--arg", "hash", hash, "--arg", "asset", asset, schema, "target/dist/release.json"])
-  hash
+pub fn verify_package(version: String) -> Result<String> {
+  let valid = valid_version(version)?
+  let linux = verify_binary("clot-linux-x86_64", "elf64-x86-64", false)?
+  let arm = verify_binary("clot-linux-aarch64", "elf64-littleaarch64", false)?
+  let intel = verify_binary("clot-macos-x86_64", "mach-o 64-bit x86-64", true)?
+  let apple = verify_binary("clot-macos-aarch64", "mach-o arm64", true)?
+  let schema = """def mac: ["/usr/lib/libcurl.4.dylib", "/usr/lib/libSystem.B.dylib"];
+    . == [{version: $version, platforms: {
+      "x86_64-linux": {asset:"clot-linux-x86_64",hash:$linux,runtimeLibraries:[]},
+      "aarch64-linux": {asset:"clot-linux-aarch64",hash:$arm,runtimeLibraries:[]},
+      "x86_64-darwin": {asset:"clot-macos-x86_64",hash:$intel,runtimeLibraries:mac},
+      "aarch64-darwin": {asset:"clot-macos-aarch64",hash:$apple,runtimeLibraries:mac}
+    }}]"""
+  let verified = exec(["jq", "-es", "--arg", "version", version, "--arg", "linux", linux, "--arg", "arm", arm, "--arg", "intel", intel, "--arg", "apple", apple, schema, "target/dist/release.json"])
+  "Verified four release binaries"
 }
 
 pub fn package(version: String) -> Result<String> {
   let valid = valid_version(version)?
-  let built = build_static()?
-  let packaged = env(built, "run", "scripts/artifact.clot", "--", "--version", version)
+  let setup = make_dir_all("tmp")?
+  let built = nix("build", ".#release", "--no-update-lock-file", "--out-link", "tmp/platforms")
+  let packaged = env("tmp/platforms/clot-linux-x86_64", "run", "scripts/artifact.clot", "--", "--version", version)
   verify_package(version)
 }
 

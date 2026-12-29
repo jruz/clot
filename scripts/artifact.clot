@@ -6,20 +6,28 @@ type Binary {
   runtimeLibraries: List<String>
 }
 
-fn main() {
-  let release = cli(Release)?
-  let asset = "clot-linux-x86_64"
+fn artifact(asset: String, libraries: List<String>) -> Result<Binary> {
   let destination = path_join("target/dist", asset)
-  let directory = make_dir_all("target/dist")?
-  let installed = install_executable("bin/clot-musl", destination)?
-  let platform = Binary {
+  let installed = install_executable(path_join("tmp/platforms", asset), destination)?
+  Binary {
     asset: asset
     hash: sha256_sri(destination)?
-    runtimeLibraries: []
+    runtimeLibraries: libraries
   }
+}
+
+fn main() {
+  let release = cli(Release)?
+  let directory = make_dir_all("target/dist")?
+  let mac = ["/usr/lib/libcurl.4.dylib", "/usr/lib/libSystem.B.dylib"]
   let manifest = {
     version: release.version
-    platforms: { "x86_64-linux": platform }
+    platforms: {
+      "x86_64-linux": artifact("clot-linux-x86_64", [])?
+      "aarch64-linux": artifact("clot-linux-aarch64", [])?
+      "x86_64-darwin": artifact("clot-macos-x86_64", mac)?
+      "aarch64-darwin": artifact("clot-macos-aarch64", mac)?
+    }
   } | to json
   write_file("target/dist/release.json", manifest)?
 }

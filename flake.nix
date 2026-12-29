@@ -26,8 +26,8 @@
           makeWrapper "$out/libexec/blood/blood" "$out/bin/blood" --prefix PATH : ${pkgs.clang}/bin
         '';
       };
-      static = pkgs.pkgsStatic;
-      sysroot =
+      mkSysroot =
+        static:
         pkgs.runCommand "clot-musl"
           {
             nativeBuildInputs = [ pkgs.pkg-config ];
@@ -45,19 +45,60 @@
               done
             done
             mv $out/usr/lib/libcurl{,-static}.a
-            printf 'GROUP ( libcurl-static.a %s )\n' "$(pkg-config --static --libs-only-l libcurl | sed 's/-lcurl //g')" > $out/usr/lib/libcurl.a
+            pkg-config --static --libs-only-l libcurl | sed 's/-lcurl /-lcurl-static /g' > $out/usr/lib/curl-libs
           '';
-      clot = pkgs.stdenvNoCC.mkDerivation {
-        name = "clot";
-        src = ./compiler;
-        nativeBuildInputs = [ blood ];
-        BLOOD_MUSL_SYSROOT = sysroot;
-        buildPhase = ''
-          export HOME=$TMPDIR
-          blood build --release --target x86_64-unknown-linux-musl -o clot
+      sysroot = mkSysroot pkgs.pkgsStatic;
+      sdk = nixpkgs.legacyPackages.aarch64-darwin.apple-sdk_15.src;
+      crossCC =
+        flags:
+        pkgs.writeShellScript "clang" ''
+          exec ${pkgs.llvmPackages.clang-unwrapped}/bin/clang -fuse-ld=lld -B${pkgs.llvmPackages.lld}/bin ${flags} "$@"
         '';
-        installPhase = "install -Dm755 clot $out/bin/clot";
-      };
+      mkLinux =
+        arch: root:
+        pkgs.stdenvNoCC.mkDerivation {
+          name = "clot";
+          src = ./compiler;
+          nativeBuildInputs = [ blood ];
+          BLOOD_MUSL_SYSROOT = root;
+          BLOOD_CC = pkgs.writeShellScript "clang" ''
+            args=()
+            for arg in "$@"; do
+              case "$arg" in
+                -lcurl)
+                  read -ra libs < ${root}/usr/lib/curl-libs
+                  args+=("''${libs[@]}")
+                  continue ;;
+                -c|-E|-S|-M|-MM|-fsyntax-only) exec ${pkgs.llvmPackages.clang-unwrapped}/bin/clang "$@" ;;
+                --sysroot=*|--|-march=*|-Wl,-z,nopack-relative-relocs|-Wl,--push-state|-Wl,--pop-state|-Wl,--push-state,--as-needed) continue ;;
+              esac
+              args+=("''${arg/-unknown-linux-musl/-linux-musl}")
+            done
+            exec ${pkgs.zig_0_15}/bin/zig cc -L${root}/usr/lib "''${args[@]}"
+          '';
+          dontStrip = true;
+          buildPhase = ''
+            export HOME=$TMPDIR
+            blood build --release --target ${arch}-unknown-linux-musl -o clot
+          '';
+          installPhase = "install -Dm755 clot $out/bin/clot";
+        };
+      mkMac =
+        arch:
+        pkgs.stdenvNoCC.mkDerivation {
+          name = "clot-macos-${arch}";
+          src = ./compiler;
+          nativeBuildInputs = [ blood ];
+          BLOOD_CC = crossCC "-isysroot ${sdk} -Wl,-adhoc_codesign";
+          SDKROOT = sdk;
+          dontFixup = true;
+          buildPhase = ''
+            export HOME=$TMPDIR
+            blood build --release --target ${arch}-apple-darwin -o clot
+          '';
+          installPhase = "install -Dm755 clot $out/bin/clot";
+        };
+      clot = mkLinux "x86_64" sysroot;
       benchmarkSandbox =
         pkgs.runCommand "comparison-sandbox" { nativeBuildInputs = [ pkgs.makeWrapper ]; }
           ''
@@ -106,9 +147,19 @@
       ];
     in
     {
-      packages.x86_64-linux = {
+      packages.x86_64-linux = rec {
         inherit blood sysroot;
         default = clot;
+        release = pkgs.linkFarm "clot-release" {
+          clot-linux-x86_64 = "${clot-linux-x86_64}/bin/clot";
+          clot-linux-aarch64 = "${clot-linux-aarch64}/bin/clot";
+          clot-macos-x86_64 = "${clot-macos-x86_64}/bin/clot";
+          clot-macos-aarch64 = "${clot-macos-aarch64}/bin/clot";
+        };
+        clot-macos-aarch64 = mkMac "aarch64";
+        clot-macos-x86_64 = mkMac "x86_64";
+        clot-linux-x86_64 = clot;
+        clot-linux-aarch64 = mkLinux "aarch64" (mkSysroot nixpkgs.legacyPackages.aarch64-linux.pkgsStatic);
       };
       devShells.x86_64-linux.default = pkgs.mkShell {
         inherit shellHook;
