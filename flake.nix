@@ -1,7 +1,8 @@
 {
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+  inputs.intelMac.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
   outputs =
-    { nixpkgs, ... }:
+    { nixpkgs, intelMac, ... }:
     let
       pkgs = nixpkgs.legacyPackages.x86_64-linux;
       bloodTag = "v0.0.26";
@@ -145,11 +146,35 @@
         tinycc
         binutils
       ];
-    in
-    {
-      packages.x86_64-linux = rec {
+      manifest = builtins.fromJSON (builtins.readFile ./release.json);
+      binary =
+        system:
+        let
+          packages = if system == "x86_64-darwin" then intelMac else nixpkgs;
+          host = packages.legacyPackages.${system};
+          platform = manifest.platforms.${system};
+        in
+        host.stdenvNoCC.mkDerivation {
+          pname = "clot";
+          inherit (manifest) version;
+          src = host.fetchurl {
+            url = "https://github.com/jruz/clot/releases/download/v${manifest.version}/${platform.asset}";
+            inherit (platform) hash;
+          };
+          dontUnpack = true;
+          dontFixup = true;
+          installPhase = ''
+            install -Dm755 "$src" "$out/bin/clot"
+          '';
+          meta = {
+            mainProgram = "clot";
+            platforms = builtins.attrNames manifest.platforms;
+            sourceProvenance = [ host.lib.sourceTypes.binaryNativeCode ];
+          };
+        };
+      sourcePackages = rec {
         inherit blood sysroot;
-        default = clot;
+        source = clot;
         release = pkgs.linkFarm "clot-release" {
           clot-linux-x86_64 = "${clot-linux-x86_64}/bin/clot";
           clot-linux-aarch64 = "${clot-linux-aarch64}/bin/clot";
@@ -161,6 +186,12 @@
         clot-linux-x86_64 = clot;
         clot-linux-aarch64 = mkLinux "aarch64" (mkSysroot nixpkgs.legacyPackages.aarch64-linux.pkgsStatic);
       };
+    in
+    {
+      packages = builtins.mapAttrs (
+        system: _:
+        { default = binary system; } // pkgs.lib.optionalAttrs (system == "x86_64-linux") sourcePackages
+      ) manifest.platforms;
       devShells.x86_64-linux.default = pkgs.mkShell {
         inherit shellHook;
         packages = development;

@@ -1,5 +1,21 @@
 {
   "nodes": {
+    "intelMac": {
+      "locked": {
+        "lastModified": 1798511335,
+        "narHash": "sha256-XphpjDpIxriBIL6r/s6jtjqRmSy1m/b3ePUfcecgjK4=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "932ad98504cf9f3a99eb737068769f8639afcdfa",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixpkgs-26.05-darwin",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1798433153,
@@ -18,6 +34,7 @@
     },
     "root": {
       "inputs": {
+        "intelMac": "intelMac",
         "nixpkgs": "nixpkgs"
       }
     }

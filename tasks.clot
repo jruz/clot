@@ -60,7 +60,7 @@ pub fn test() -> Result<String> {
 pub fn build_static() -> Result<String> {
   let setup = make_dir_all("tmp")?
   let directory = make_dir_all("bin")?
-  let built = nix("build", "--no-update-lock-file", "--out-link", "tmp/release")
+  let built = nix("build", ".#source", "--no-update-lock-file", "--out-link", "tmp/release")
   let installed = install_executable("tmp/release/bin/clot", "bin/clot-musl")?
   "bin/clot-musl"
 }

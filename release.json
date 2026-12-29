@@ -1,10 +1,31 @@
 {
-  "version": "0.0.0",
+  "version": "0.3.0",
   "platforms": {
     "x86_64-linux": {
       "asset": "clot-linux-x86_64",
-      "hash": "sha256-mKiJQo5wcd73QozCGEr3UPwlLnt6ZlRjBjK/wm7JTLc=",
+      "hash": "sha256-sMbschtEMHC+pX36hGCkcpsELJYFC8q3dGWAKlwJgbo=",
       "runtimeLibraries": []
+    },
+    "aarch64-linux": {
+      "asset": "clot-linux-aarch64",
+      "hash": "sha256-IMNvE73AppVl7fsEKTE1pqJmzV311mhlfiWMRaUXuD8=",
+      "runtimeLibraries": []
+    },
+    "x86_64-darwin": {
+      "asset": "clot-macos-x86_64",
+      "hash": "sha256-Zy/LGHrYHxXxgbjUBlXlSEA/oeON9WHGq4ZHwekIo1A=",
+      "runtimeLibraries": [
+        "/usr/lib/libcurl.4.dylib",
+        "/usr/lib/libSystem.B.dylib"
+      ]
+    },
+    "aarch64-darwin": {
+      "asset": "clot-macos-aarch64",
+      "hash": "sha256-keyb3gkmnRCnznI/bkY8lsObiHhWNT9GNBNf4Q71dTk=",
+      "runtimeLibraries": [
+        "/usr/lib/libcurl.4.dylib",
+        "/usr/lib/libSystem.B.dylib"
+      ]
     }
   }
 }
