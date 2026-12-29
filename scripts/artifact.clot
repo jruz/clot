@@ -1,9 +1,4 @@
-type Artifact {
-  source: String
-  destination: String
-  version: String
-  asset: String
-}
+type Release { version: String }
 
 type Binary {
   asset: String
@@ -12,15 +7,19 @@ type Binary {
 }
 
 fn main() {
-  let binary = cli(Artifact)?
-  let installed = install_executable(binary.source, binary.destination)?
+  let release = cli(Release)?
+  let asset = "clot-linux-x86_64"
+  let destination = path_join("target/dist", asset)
+  let directory = make_dir_all("target/dist")?
+  let installed = install_executable("bin/clot-musl", destination)?
   let platform = Binary {
-    asset: binary.asset
-    hash: sha256_sri(binary.destination)?
+    asset: asset
+    hash: sha256_sri(destination)?
     runtimeLibraries: []
   }
-  {
-    version: binary.version
+  let manifest = {
+    version: release.version
     platforms: { "x86_64-linux": platform }
   } | to json
+  write_file("target/dist/release.json", manifest)?
 }
