@@ -1,0 +1,35 @@
+namespace clot
+
+priv fn next_page(url: str, response: Value) -> Option<str> fails { HttpFailure } {
+    let bad = HttpFailure { message: "expected JSON object for HTTP pagination" }
+    let .Record(fields) = response else { fail bad }
+    let .Some(.Text(body)) = fields.get_view("body") else { fail bad }
+    let page = std.json.Value.parse(body) catch { _ => { fail bad } }
+    if !page.is_object() { fail bad }
+    for key in ["next_page_uri", "next_page_url"] {
+        if page.get_first_view(key) is .Some(node) { return page_link(url, node)? }
+    }
+    if page.get_first_view("meta") is .Some(meta) {
+        if meta.get_first_view("next_page_url") is .Some(node) { return page_link(url, node)? }
+    }
+    .None
+}
+
+priv fn page_link(url: str, node: std.json.Value) -> Option<str> fails { HttpFailure } {
+    if node.is_null() { return .None }
+    let bad = HttpFailure { message: "expected same-origin HTTP page link" }
+    let .Some(link) = node.as_str() else { fail bad }
+    let start: u64 = if url.starts_with("https://") { 8 } else { 7 }
+    let end = start
+    while end < url.len() {
+        let c = url.byte(end)
+        if c == '/' || c == '?' || c == '#' { break }
+        if c == '@' || c == '\\' || c <= 32 { fail bad }
+        end += 1
+    }
+    if end == start || link.contains("\\") || link.starts_with("//") || link.contains("#") { fail bad }
+    let origin = url[0..end].clone()
+    if link.starts_with("/") { return .Some("$origin$link") }
+    if link.starts_with("$origin/") { return .Some(link.clone()) }
+    fail bad
+}

@@ -1,53 +1,60 @@
 namespace clot
 
-@derive(std.Json)
 priv struct HttpHeader { name: str, value: str }
-@derive(std.Json)
 priv struct HttpMetadata { status: u64, headers: Vec<HttpHeader> }
 priv struct HttpReply { meta: HttpMetadata, body: Vec<u8> }
 priv struct HttpFailure { message: str }
 
-priv fn http_command(method: HttpMethod, url: str, arg: str, headers: str) -> std.sys.Command {
-    let cmd = std.sys.command("nu")
-    let env: Vec<str> = ["CLOT_URL=$url", "CLOT_HEADERS=$headers"]
-    if method is .Post { env.push("CLOT_BODY=$arg") }
-    cmd.env = .Some(env)
-    cmd.args = ["--commands", r#"
-let headers = ($env.CLOT_HEADERS
-    | from json
-    | each {|h| [$h.name $h.value] }
-    | flatten)
-let reply = if 'CLOT_BODY' in $env {
-    http post --full --raw --allow-errors --redirect-mode manual --max-time 60sec --headers $headers $env.CLOT_URL $env.CLOT_BODY
-} else {
-    http get --full --raw --allow-errors --redirect-mode manual --max-time 60sec --headers $headers $env.CLOT_URL
-}
-print ({status: $reply.status, headers: $reply.headers.response} | to json --raw)
-if $reply.status in 200..299 { print --raw --no-newline $reply.body }
-"#]
-    cmd
+@repr(transparent) @derive(Copy)
+priv struct Request { priv raw: u64 }
+
+priv shareable extern service Transport {
+    fn open() -> Option<Request> = "clot_http_new"
+    fn header(r: Request, line: std.ffi.CStr) -> bool = "clot_http_header"
+    fn send(r: Request, url: std.ffi.CStr, post: bool, body: [u8], mut fields_size: u64, mut body_size: u64) -> u64 = "clot_http_send"
+    fn copy(r: Request, mut fields: [u8], mut body: [u8]) -> bool = "clot_http_copy"
+    fn close(r: Request) = "clot_http_free"
 }
 
-priv fn http_reply(bytes: Vec<u8>) -> HttpReply fails { HttpFailure } {
-    for i in 0..bytes.len() {
-        if bytes[i] != '\n' { continue }
-        let line = std.text.from_utf8_slice(bytes[0..i]) catch {
-            std.Malformed { .. } => { fail HttpFailure { message: "invalid HTTP metadata encoding" } },
-        }
-        let meta = std.json.decode<HttpMetadata>(line) catch {
-            std.json.Bad { .. } => { fail HttpFailure { message: "invalid HTTP response metadata" } },
-        }
-        return HttpReply { meta, body: bytes.slice(i+1, bytes.len()) }
+priv fn request_header(r: Request, name: str, value: str) needs { Transport, std.mem.Arena } fails { HttpFailure } {
+    let bad = HttpFailure { message: "invalid HTTP header" }
+    if name.is_empty() || value.contains("\r") || value.contains("\n") { fail bad }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c >= 128 || !(letter(c) || digit(c) || r#"!#$%&'*+-.^`|~"#.contains(name[i..i+1])) { fail bad }
     }
-    fail HttpFailure { message: "missing HTTP response metadata" }
+    let line = if value.is_empty() { "$name;" } else { "$name: $value" }
+    let field = std.ffi.CStr.from_str(line) catch { _ => { fail bad } }
+    if !Transport.header(r, field) { fail HttpFailure { message: "cannot set HTTP header" } }
 }
 
-priv fn http_send(method: HttpMethod, url: str, arg: str, headers: str) -> HttpReply needs { std.sys.Process } fails { HttpFailure } {
-    let cmd = http_command(method, url, arg, headers)
-    let output = std.sys.run_bytes(cmd, 0) catch {
-        std.sys.IoError { .. } => { fail HttpFailure { message: "cannot run HTTP transport; ensure nu is on PATH" } },
+priv fn response_headers(bytes: Vec<u8>) -> Vec<HttpHeader> fails { HttpFailure } {
+    let text = std.text.from_utf8(bytes) catch {
+        _ => { fail HttpFailure { message: "invalid HTTP metadata encoding" } },
     }
-    if output.truncated { fail HttpFailure { message: "HTTP response exceeds capture limit" } }
-    if output.status is .Code(code) && code == 0 { return http_reply(output.stdout)? }
-    fail HttpFailure { message: "HTTP transport failed" }
+    let headers: Vec<HttpHeader> = []
+    for line in text.lines() {
+        if line.starts_with("HTTP/") { continue }
+        let i = line.find(":") catch { NotFound { .. } => { continue } }
+        headers.push(HttpHeader { name: line[0..i].trim(), value: line[i+1..line.len()].trim() })
+    }
+    headers
+}
+
+priv fn http_send(method: HttpMethod, url: str, arg: str, headers: Vec<HttpHeader>) -> HttpReply needs { Transport } fails { HttpFailure } {
+    let failure = HttpFailure { message: "HTTP transport failed" }
+    let .Some(r) = Transport.open() else { fail failure }
+    defer Transport.close(r)
+    let n: u64 = 0
+    let m: u64 = 0
+    let status = provide { std.mem.Arena } {
+        for h in headers { request_header(r, h.name, h.value)? }
+        let target = std.ffi.CStr.from_str(url) catch { _ => { fail HttpFailure { message: "invalid HTTP URL" } } }
+        Transport.send(r, target, method is .Post, arg, mut n, mut m)
+    }
+    if status == 0 { fail failure }
+    let fields = Vec.filled<u8>(n, 0)
+    let body = Vec.filled<u8>(m, 0)
+    if !Transport.copy(r, mut fields, mut body) { fail failure }
+    HttpReply { meta: HttpMetadata { status, headers: response_headers(fields)? }, body }
 }

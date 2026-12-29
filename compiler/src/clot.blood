@@ -17,13 +17,18 @@ priv fn report(path: str, source: str, error: Diagnostic) needs { std.sys.Stdio 
     while start > 0 && source.byte(start - 1) != '\n' { start -= 1 }
     let end = error.at
     while end < source.len() && source.byte(end) != '\n' && source.byte(end) != '\r' { end += 1 }
+    if source.contains("http_") || source.contains("HttpHeader") {
+        let message = if error.message.starts_with("assertion failed:") { "assertion failed" } else { error.message.clone() }
+        std.sys.Stdio.eprintln("$path:$line:$column: $message")
+        return
+    }
     let padding = ""
     for c in source[start..error.at].chars() { padding.push(if c == 9 { "\t" } else { " " }) }
     std.sys.Stdio.eprintln("$path:$line:$column: ${error.message}\n${source[start..end]}\n$padding^")
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, Transport } {
         let args = std.os.args()
         let testing = args.len() >= 2 && args[0] == "test"
         let formatting = args.len() == 2 && args[0] == "fmt"

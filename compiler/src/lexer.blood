@@ -44,6 +44,10 @@ priv fn script_token_end(s: str, start: u64) -> u64 fails { Diagnostic } {
     if c == '-' && i < s.len() && s.byte(i) == '>' { return i + 1 }
     if c == '[' || c == ']' { return i }
     if (c == '=' || c == '!') && i < s.len() && s.byte(i) == '=' { return i + 1 }
+    if digit(c) {
+        while i < s.len() && digit(s.byte(i)) { i += 1 }
+        if i < s.len() && (s.byte(i) == ',' || s.byte(i) == ')') { return i }
+    }
     if c == '-' || digit(c) || s[start..s.len()].starts_with("https://") || s[start..s.len()].starts_with("http://") {
         while i < s.len() && s.byte(i) > 32 && s.byte(i) != '|' && s.byte(i) != '}' { i += 1 }
         return i
@@ -85,6 +89,16 @@ priv fn tokenize(s: str, script: bool) -> Parser fails { Diagnostic } {
     }
     tokens.push(Token { at: i, text: "" })
     Parser { tokens, index: 0 }
+}
+
+priv fn bounded_number(mut p: Parser, label: str, max: u64) -> u64 fails { Diagnostic } {
+    let t = peek(p)
+    let n = std.num.parse_u64(t.text) catch {
+        _ => { fail problem(t, "expected $label between 1 and $max") },
+    }
+    if n == 0 || n > max { fail problem(t, "expected $label between 1 and $max") }
+    p.index += 1
+    n
 }
 
 priv fn peek(p: Parser) -> Token { p.tokens[p.index].clone() }
