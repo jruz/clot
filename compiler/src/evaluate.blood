@@ -2,15 +2,15 @@ namespace clot
 
 priv struct Raised { value: Value }
 
-priv fn evaluate(m: Module, b: Block, move locals: Map<str, Value>, mut effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
-    eval_ops(m, b, mut locals, mut effects, depth) catch {
+priv fn evaluate(m: Module, b: Block, move locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
+    eval_ops(m, b, mut locals, mut effects, hits, depth) catch {
         Raised { value } => value,
         NotFound { .. } => { fail Diagnostic { at: 0, message: "missing operand" } },
         _ => ?,
     }
 }
 
-priv fn call(m: Module, id: str, mut stack: Vec<Value>, mut effects: Effects, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, NotFound } {
+priv fn call(m: Module, id: str, mut stack: Vec<Value>, mut effects: Effects, hits: Hits, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, NotFound } {
     if depth >= 128 { fail Diagnostic { at, message: "call depth exceeded" } }
     let .Some(f) = m.signatures.get_view(id) else { fail Diagnostic { at, message: "unknown function $id" } }
     let .Some(body) = m.routines.get_view(id) else { fail Diagnostic { at, message: "missing function body" } }
@@ -21,10 +21,10 @@ priv fn call(m: Module, id: str, mut stack: Vec<Value>, mut effects: Effects, de
         effects.calls.push(invocation)
         if replacement is .Some(rule) {
             stack.truncate(stack.len()-f.params.len())
-            return evaluate(m, rule.body, rule.locals.clone(), mut effects, depth+1)?
+            return evaluate(m, rule.body, rule.locals.clone(), mut effects, hits, depth+1)?
         }
         if effects.overrides.targets.lookup(id) is .Some(target) {
-            return call(m, target, mut stack, mut effects, depth+1, at)?
+            return call(m, target, mut stack, mut effects, hits, depth+1, at)?
         }
         if effects.overrides.blocked.contains(id) { fail Diagnostic { at, message: "unmocked module function: $id" } }
     }
@@ -33,10 +33,10 @@ priv fn call(m: Module, id: str, mut stack: Vec<Value>, mut effects: Effects, de
         let param = f.params[f.params.len()-1-i]
         locals.insert(param.id.text.clone(), stack.pop()?)
     }
-    evaluate(m, body, move locals, mut effects, depth+1)?
+    evaluate(m, body, move locals, mut effects, hits, depth+1)?
 }
 
-priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Value>, mut effects: Effects, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Raised, Diagnostic, NotFound } {
+priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Raised, Diagnostic, NotFound } {
     let key = match input { .Text(_) | .Bool(_) => display(input), .Variant { tag, .. } => tag.clone(), _ => "" }
     for arm in arms {
         if !arm.keys.is_empty() && !arm.keys.contains(key) { continue }
@@ -47,7 +47,7 @@ priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Valu
                 scope.insert(arm.binding.clone(), payload.get(0)?)
             } else { scope.insert(arm.binding.clone(), input.clone()) }
         }
-        return eval_ops(m, arm.body, mut scope, mut effects, depth)?
+        return eval_ops(m, arm.body, mut scope, mut effects, hits, depth)?
     }
     fail Diagnostic { at, message: "no matching pattern" }
 }
@@ -57,11 +57,12 @@ priv fn run_command(cmd: Command, effects: Effects, mut stack: Vec<Value>) needs
     stack.push(value)
 }
 
-priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Raised, Diagnostic, NotFound } {
+priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Raised, Diagnostic, NotFound } {
     let stack: Vec<Value> = []
     for expr in b.ops {
         let at = expr.at
         match expr.op {
+            .Probe(index) => hits.flags[index].store(true, .Relaxed),
             .Bool(flag) => stack.push(.Bool(flag)),
             .Compare(negate) => {
                 let rhs = stack.pop()?
@@ -73,7 +74,7 @@ priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: 
                 stack.push(list)
             },
             .Transform(closure) => {
-                let result = apply_transform(m, closure, mut stack, locals, mut effects, depth)?
+                let result = apply_transform(m, closure, mut stack, locals, mut effects, hits, depth)?
                 stack.push(result)
             },
             .TextStage(op) => {
@@ -102,12 +103,12 @@ priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: 
                 assert_called(effects.calls, pattern, expected, count, at)?
             },
             .Call(id) => {
-                let result = call(m, id, mut stack, mut effects, depth, at)?
+                let result = call(m, id, mut stack, mut effects, hits, depth, at)?
                 stack.push(result)
             },
             .Match(arms) => {
                 let input = stack.pop()?
-                stack.push(branch(m, arms, input, locals, mut effects, depth, at)?)
+                stack.push(branch(m, arms, input, locals, mut effects, hits, depth, at)?)
             },
             .Unwrap => {
                 let value = stack.pop()?

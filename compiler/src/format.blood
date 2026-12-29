@@ -43,7 +43,7 @@ priv fn spacing(previous: str, current: str, next: str, depth: u64, newline: boo
 
 priv fn format_source(source: str) -> str fails { Diagnostic } {
     let p = tokenize(source, true)?
-    let module = compile_tokens(mut p)?
+    let module = compile_tokens(mut p, false)?
     let multiline_pipe = false
     let output = ""
     let previous = ""

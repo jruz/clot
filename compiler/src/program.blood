@@ -5,6 +5,8 @@ priv struct Parameter { id: Token, ty: Token }
 priv struct Signature { id: Token, params: Vec<Parameter>, output: Option<Token>, result: str, start: u64 }
 priv struct Module {
     imports: Map<str, Map<str, str>> = Map.new(),
+    instrument: bool = false,
+    points: Vec<CoveragePoint> = [],
     externs: Vec<str> = [],
     commands: Vec<CommandScope> = [],
     types: Vec<str> = ["String", "Bool", "Int", "Number"],
@@ -18,6 +20,7 @@ priv struct Module {
 priv struct Case { overrides: Substitutions = Substitutions {}, title: str, mocks: Map<str, std.sys.Output>, http: Map<str, HttpReply>, block: Block }
 
 priv enum Op {
+    Probe { index: u64 },
     Literal { text: str }, Load { id: str }, Bind { id: str }, Field { id: str },
     Variant { tag: str, payload: bool }, Record { fields: Vec<str> },
     Mock { pattern: CallPattern, body: Block }, Called { pattern: CallPattern, count: Option<u64> },

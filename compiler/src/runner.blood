@@ -1,14 +1,16 @@
 namespace clot
 
 test "undeclared even in unused functions" {
-    let result = try compile(r#"fn unused() -> Result<String> { echo hello } test "ok" {}"#)
+    let result = try compile(r#"fn unused() -> Result<String> { echo hello } test "ok" {}"#, false)
     assert result.is_err()
 }
 
-priv fn run_tests(tests: Module, sources: Vec<SourceFile>, allowed: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { std.sys.IoError } {
+priv fn run_tests(tests: Module, sources: Vec<SourceFile>, allowed: Vec<str>, coverage: bool) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { std.sys.IoError } {
+    let hits = Hits {}
+    for _ in tests.points { hits.flags.push(std.sync.Atomic.new(false)) }
     let passed: u64 = 0
     for item in tests.cases {
-        run_case(tests, item, allowed, std.os.cpu_count()) catch {
+        run_case(tests, item, allowed, hits, std.os.cpu_count()) catch {
             e => {
                 std.sys.Stdio.write_out("FAIL ${item.title}\n")?
                 report_linked(sources, e)
@@ -20,12 +22,13 @@ priv fn run_tests(tests: Module, sources: Vec<SourceFile>, allowed: Vec<str>) ->
     }
     let failed = tests.cases.len() - passed
     std.sys.Stdio.write_out("$passed passed, $failed failed\n")?
+    if coverage { report_coverage(sources, tests.points, hits)? }
     if failed == 0 { 0 } else { 1 }
 }
 
-priv fn run_case(m: Module, item: Case, allowed: Vec<str>, cpu_count: u64) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
+priv fn run_case(m: Module, item: Case, allowed: Vec<str>, hits: Hits, cpu_count: u64) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
     let effects = Effects { testing: true, overrides: item.overrides.clone(), system: SystemInputs { cpu_count }, allowed: allowed.clone(), mocks: item.mocks.clone(), http: item.http.clone() }
-    let result = evaluate(m, item.block, Map.new(), mut effects, 0)?
+    let result = evaluate(m, item.block, Map.new(), mut effects, hits, 0)?
     check_result(result)?
 }
 
@@ -36,7 +39,7 @@ priv fn check_result(value: Value) fails { Diagnostic } {
 priv fn run_main(m: Module, end: u64, inputs: SystemInputs) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
     let .Some(entry) = m.routines.get_view("main") else { fail Diagnostic { at: end, message: "missing main" } }
     let effects = Effects { testing: false, system: inputs.clone() }
-    let result = evaluate(m, entry, Map.new(), mut effects, 0)?
+    let result = evaluate(m, entry, Map.new(), mut effects, Hits {}, 0)?
     check_result(result)?
     if !(result is .Unit) { print_value(display(result), 0)? }
 }

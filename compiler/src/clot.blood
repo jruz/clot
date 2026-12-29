@@ -2,10 +2,10 @@ namespace clot
 
 priv struct Diagnostic { at: u64, message: str }
 
-priv fn report(path: str, source: str, error: Diagnostic) needs { std.sys.Stdio } {
+priv fn location(path: str, source: str, at: u64) -> str {
     let line: u64 = 1
     let column: u64 = 1
-    for c in source[0..error.at].chars() {
+    for c in source[0..at].chars() {
         if c == 10 {
             line += 1
             column = 1
@@ -13,18 +13,23 @@ priv fn report(path: str, source: str, error: Diagnostic) needs { std.sys.Stdio 
             column += 1
         }
     }
+    "$path:$line:$column"
+}
+
+priv fn report(path: str, source: str, error: Diagnostic) needs { std.sys.Stdio } {
+    let where_at = location(path, source, error.at)
     let start = error.at
     while start > 0 && source.byte(start - 1) != '\n' { start -= 1 }
     let end = error.at
     while end < source.len() && source.byte(end) != '\n' && source.byte(end) != '\r' { end += 1 }
     if source.contains("http_") || source.contains("HttpHeader") {
         let message = if error.message.starts_with("assertion failed:") { "assertion failed" } else { error.message.clone() }
-        std.sys.Stdio.eprintln("$path:$line:$column: $message")
+        std.sys.Stdio.eprintln("$where_at: $message")
         return
     }
     let padding = ""
     for c in source[start..error.at].chars() { padding.push(if c == 9 { "\t" } else { " " }) }
-    std.sys.Stdio.eprintln("$path:$line:$column: ${error.message}\n${source[start..end]}\n$padding^")
+    std.sys.Stdio.eprintln("$where_at: ${error.message}\n${source[start..end]}\n$padding^")
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
@@ -38,13 +43,19 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let path = if testing || running || formatting { args[1].clone() } else if args.len() == 1 {
             args[0].clone()
         } else {
-            std.sys.Stdio.eprintln("usage: clot [vm|fmt] FILE | clot run FILE [--allow-env NAME]... [-- ARGS...] | clot test FILE [--allow COMMAND]...")
+            std.sys.Stdio.eprintln("usage: clot [vm|fmt] FILE | clot run FILE [--allow-env NAME]... [-- ARGS...] | clot test FILE [--coverage] [--allow COMMAND]...")
             return 1
         }
+        let coverage = false
         let i: u64 = 2
         while testing && i < args.len() {
+            if args[i] == "--coverage" {
+                coverage = true
+                i += 1
+                continue
+            }
             if args[i] != "--allow" || i + 1 == args.len() {
-                std.sys.Stdio.eprintln("expected --allow COMMAND")
+                std.sys.Stdio.eprintln("expected --allow COMMAND or --coverage")
                 return 1
             }
             allowed.push(args[i+1].clone())
@@ -74,6 +85,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         }
         if testing || run {
             let graph = Linker {}
+            graph.program.instrument = coverage
             link(mut graph, std.path.normalize(path), source) catch {
                 e => {
                     report_linked(graph.sources, e)
@@ -85,7 +97,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                     report(path, source, Diagnostic { at: source.len(), message: "no tests found" })
                     return 1
                 }
-                return run_tests(graph.program, graph.sources, allowed)?
+                return run_tests(graph.program, graph.sources, allowed, coverage)?
             }
             let .Some(inputs) = system_inputs(args) else { return 1 }
             run_main(graph.program, source.len(), inputs) catch {

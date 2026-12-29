@@ -1,15 +1,17 @@
 namespace clot
 
+priv fn compile_plain(source: str) -> Module fails { Diagnostic } { compile(source, false)? }
+
 test "mock signatures check targets, arguments, results and assertions" {
     let invalid_cases = ["mock missing(_) => true", "mock f() => true", "mock f(_, _) => true", "mock f(false) => true", "mock f(_) => 1", "assert called f(true)", "assert called f()", "assert called missing(_)"]
     for statement in invalid_cases {
-        let result = try compile("fn f(x: Int) -> Bool { true } test \"bad\" { $statement }")
+        let result = try compile_plain("fn f(x: Int) -> Bool { true } test \"bad\" { $statement }")
         assert result.is_err()
     }
 }
 
 test "canonical mocks match arguments in order and track nested and pipeline calls per case" {
-    let m = compile(r#"
+    let m = compile_plain(r#"
         fn status() -> Result<String> { "ok" }
         fn mod_a_get(x: String, y: Int) -> String { x }
         fn mod_b_get(x: String) -> String { x }
@@ -35,12 +37,12 @@ test "canonical mocks match arguments in order and track nested and pipeline cal
         }
     "#)?
     provide { std.sys.Host, std.tasks.PoolTasks, Transport } {
-        for item in m.cases { run_case(m, item, [], 2)? }
+        for item in m.cases { run_case(m, item, [], Hits {}, 2)? }
     }
 }
 
 test "unmatched mocks and incorrect call assertions fail" {
-    let m = compile(r#"
+    let m = compile_plain(r#"
         fn f(x: Int) -> Int { x }
         test "unmatched" { mock f(2) => 3 assert f(1) == 1 }
         test "missing" { assert called f(_) }
@@ -48,14 +50,14 @@ test "unmatched mocks and incorrect call assertions fail" {
     "#)?
     provide { std.sys.Host, std.tasks.PoolTasks, Transport } {
         for item in m.cases {
-            let result = try run_case(m, item, [], 2)
+            let result = try run_case(m, item, [], Hits {}, 2)
             assert result.is_err()
         }
     }
 }
 
 test "parallel jobs inherit test external mocks and return only their own calls" {
-    let m = compile(r#"
+    let m = compile_plain(r#"
         extern tool
         fn fetch(x: String) -> Result<String> { tool(x) }
         test "parallel" {
@@ -73,6 +75,6 @@ test "parallel jobs inherit test external mocks and return only their own calls"
         }
     "#)?
     provide { std.sys.Host, std.tasks.PoolTasks, Transport } {
-        for item in m.cases { run_case(m, item, [], 2)? }
+        for item in m.cases { run_case(m, item, [], Hits {}, 2)? }
     }
 }

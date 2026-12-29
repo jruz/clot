@@ -28,7 +28,7 @@ priv fn job_count(value: Value, at: u64) -> u64 fails { Diagnostic } {
     jobs
 }
 
-priv fn parallel_map(jobs: u64, m: Module, closure: Closure, items: Vec<Value>, locals: Map<str, Value>, mut effects: Effects, depth: u64, options: TaskOptions) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, Raised } {
+priv fn parallel_map(jobs: u64, m: Module, closure: Closure, items: Vec<Value>, locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64, options: TaskOptions) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, Raised } {
     let previous = std.mem.take(mut effects.calls)
     let context = effects.clone()
     effects.calls = previous
@@ -37,7 +37,7 @@ priv fn parallel_map(jobs: u64, m: Module, closure: Closure, items: Vec<Value>, 
         let job = context.clone()
         let bindings = locals.clone()
         bindings.insert(closure.parameter.id.text.clone(), items[i].clone())
-        let result = evaluate(m, closure.body, move bindings, mut job, depth) catch {
+        let result = evaluate(m, closure.body, move bindings, mut job, hits, depth) catch {
             Diagnostic { at, message } => { return .Err(.Invalid(Diagnostic { at, message: "job $i: $message" })) },
         }
         if result is .Err { at, message } {

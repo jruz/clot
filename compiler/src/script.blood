@@ -178,8 +178,13 @@ priv fn routine(mut p: Parser, mut m: Module, move f: Signature) fails { Diagnos
         known_type(m, ty, ty.text)?
         b.target = ty.text.clone()
     }
-    while accept(mut p, "let") { binding(mut p, mut m, mut b)? }
+    while peek(p).text == "let" {
+        probe(mut m, mut b, peek(p), .Statement)
+        p.index += 1
+        binding(mut p, mut m, mut b)?
+    }
     let t = peek(p)
+    probe(mut m, mut b, t, .Statement)
     let actual = expression(mut p, mut m, mut b)?
     expect(mut p, "}")?
     if f.result.is_empty() {
@@ -192,15 +197,16 @@ priv fn routine(mut p: Parser, mut m: Module, move f: Signature) fails { Diagnos
     m.routines.insert(f.id.text.clone(), b)
 }
 
-priv fn compile(source: str) -> Module fails { Diagnostic } {
+priv fn compile(source: str, coverage: bool) -> Module fails { Diagnostic } {
     let p = tokenize(source, true)?
-    compile_tokens(mut p)?
+    compile_tokens(mut p, coverage)?
 }
 
-priv fn compile_tokens(mut p: Parser) -> Module fails { Diagnostic } {
+priv fn compile_tokens(mut p: Parser, coverage: bool) -> Module fails { Diagnostic } {
     let m = Module {}
     process_type(mut m)
     http_types(mut m)
+    m.instrument = coverage
     compile_file(mut p, mut m)?
     m
 }
@@ -232,6 +238,8 @@ priv fn compile_file(mut p: Parser, mut m: Module) fails { Diagnostic } {
     }
     if m.signatures.lookup("main") is .Some(entry) { functions.push(entry) }
     for f in functions { routine(mut p, mut m, f.clone())? }
+    if tests.is_empty() { return }
+    m.instrument = false
     for start in tests {
         p.index = start
         let item = test_case(mut p, mut m)?

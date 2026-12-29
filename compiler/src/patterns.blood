@@ -54,6 +54,7 @@ priv fn match_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token) -> str 
         }
         if (wildcard || payload) && keys.len() > (if wildcard { 0 } else { 1 }) { fail problem(first, "binding needs its own arm") }
         expect(mut p, "=>")?
+        probe(mut m, mut body, first, .Branch)
         let actual = if body.target == "IpAddress" && peek(p).text.starts_with("\"") {
             let token = peek(p)
             instruction(mut body, token, "IpAddress", .Literal(address(mut p)?))
