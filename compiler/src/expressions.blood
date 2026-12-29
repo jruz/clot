@@ -60,8 +60,13 @@ priv fn external(mut p: Parser, mut m: Module, mut b: Block, t: Token) -> str fa
         let arg = peek(p)
         if arg.text.starts_with("\"") { args.push(literal(mut p)?) } else {
             if arg.text.is_empty() || arg.text == "{" { fail problem(arg, "expected command argument") }
-            args.push(arg.text.clone())
             p.index += 1
+            let next = p.tokens[p.index]
+            if next.at == arg.at + arg.text.len() && next.text.starts_with("-") {
+                arg.text.push(next.text)
+                p.index += 1
+            }
+            args.push(arg.text.clone())
         }
     }
     b.fallible = true
