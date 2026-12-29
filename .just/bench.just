@@ -1,5 +1,5 @@
 benchmark-prepare: compiler-build
-    sandbox ./bin/clot run scripts/programs.clot
+    ./bin/clot run scripts/programs.clot
 
 [private]
 benchmark-compilers: benchmark-prepare
@@ -8,13 +8,13 @@ benchmark-compilers: benchmark-prepare
     cp -R ../ocaml/src tmp/bench/ocaml/
     cp -R ../rust/src ../rust/Cargo.toml ../rust/Cargo.lock tmp/bench/rust/
     cp -R compiler tmp/bench/blood/
-    sandbox ./bin/clot run scripts/compilers.clot
+    nix develop .#bench --command sandbox ./bin/clot run scripts/compilers.clot
 
 compiler-compare: benchmark-compilers
-    sandbox ./bin/clot run scripts/compare.clot
+    nix develop .#bench --command sandbox ./bin/clot run scripts/compare.clot
 
 execution-compare: benchmark-compilers
-    sandbox ./bin/clot run scripts/compare-execution.clot
+    nix develop .#bench --command sandbox ./bin/clot run scripts/compare-execution.clot
 
 execution-bench: compiler-build
-    sandbox ./bin/clot run scripts/execution.clot
+    LC_ALL=C ./bin/clot run scripts/execution.clot

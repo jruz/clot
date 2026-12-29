@@ -7,12 +7,12 @@ package version:
     @{{ assert(version =~ ('^' + release_version + '$'), 'Expected a release version in major.minor.patch format') }}
     @{{ assert(arch() + '-' + os() == 'x86_64-linux', 'Build on x86_64-linux for the pinned Blood image') }}
     just compiler-static
-    sandbox --network none -- ./bin/clot-musl run scripts/artifact.clot -- --version {{ quote(version) }}
+    ./bin/clot-musl run scripts/artifact.clot -- --version {{ quote(version) }}
     just verify-package {{ quote(version) }}
 
 [private]
 verify-package version:
-    headers=$(sandbox --network none -- sh -c 'objdump --private-headers {{ release_binary }}') && \
+    headers=$(objdump --private-headers {{ release_binary }}) && \
         printf '%s\n' "$headers" | jq -Res 'test("file format elf64-x86-64") and (test("^\\s*(INTERP|NEEDED)\\s"; "m") | not)' \
         || { echo 'Release requires a static x86-64 Linux executable' >&2; exit 1; }
     hash=$(openssl dgst -sha256 -binary {{ release_binary }} | openssl base64 -A) && \

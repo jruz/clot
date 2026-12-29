@@ -1,0 +1,156 @@
+namespace worktrees
+
+priv struct Error { message: str }
+
+priv fn run(dir: str, program: str, move args: Vec<str>, move stdout: std.sys.Stream) -> str needs { std.sys.Process } fails { Error, std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    cmd.cwd = dir.clone()
+    cmd.args = move args
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Inherit, stdout, stderr: .Inherit, own_group: false, reset_sigpipe: true,
+    })?
+    let output = child.close()?
+    match output.status {
+        .Code(code) => if code != 0 { fail Error { message: "$program exited with status $code." } },
+        .Signal(number) => fail Error { message: "$program stopped by signal $number." },
+        .Unknown => fail Error { message: "Unknown exit status for $program." },
+    }
+    output.stdout
+}
+
+priv fn execute(dir: str, program: str, move args: Vec<str>) needs { std.sys.Process } fails { Error, std.sys.IoError } {
+    let _ = run(dir, program, move args, .Inherit)?
+}
+
+priv fn git(dir: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Error, std.sys.IoError } {
+    let output = run(dir, "git", move args, .Capture)?
+    if output.ends_with("\n") { return output[0..output.len() - 1].clone() }
+    output
+}
+
+priv fn list() needs { std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let trees = git(".", ["worktree", "list", "--porcelain", "-z"])?
+    for record in trees.split("\x00\x00") {
+        if record.is_empty() { continue }
+        let fields = record.split("\x00")
+        if fields.contains("bare") { continue }
+        let prefix = "worktree "
+        if !fields[0].starts_with(prefix) { fail Error { message: "Unexpected Git worktree record." } }
+        let path = fields[0][prefix.len()..fields[0].len()].clone()
+        std.sys.Stdio.write_out("$path\n")?
+        execute(path, "git", ["--no-optional-locks", "status", "--short", "--branch"])?
+    }
+}
+
+priv fn valid_name(name: str) -> bool {
+    if name == "main" { return false }
+    for part in name.split("-") {
+        if part.is_empty() { return false }
+        for c in part.chars() {
+            if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') { return false }
+        }
+    }
+    true
+}
+
+priv fn worktree_path(name: str) -> str needs { std.sys.Process, std.sys.FsSys } fails { Error, std.sys.IoError } {
+    let cwd = std.sys.cwd()?
+    if !cwd.ends_with("/main") || cwd != git(".", ["rev-parse", "--show-toplevel"])? {
+        fail Error { message: "Run this recipe from the main worktree." }
+    }
+    if git(".", ["branch", "--show-current"])? != "main" { fail Error { message: "Check out main first." } }
+    if !valid_name(name) { fail Error { message: "Use a lowercase feature name separated by hyphens." } }
+    std.path.normalize("$cwd/../$name")
+}
+
+priv fn add(name: str, base: str) needs { std.sys.Process, std.sys.FsSys, std.os.Libc } fails { Error, std.sys.IoError } {
+    let path = worktree_path(name)?
+    let missing = Error { message: "Create PLAN.md in main first." }
+    let plan = std.os.stat_bytes("PLAN.md") catch { std.os.Errno { .. } => fail missing }
+    if !(std.sys.stat_meta(plan).kind is .File) { fail missing }
+    let start = match base {
+        "local" => "refs/heads/main",
+        "remote" => {
+            execute(".", "git", ["fetch", "origin", "refs/heads/main:refs/remotes/origin/main"])?
+            "refs/remotes/origin/main"
+        },
+        _ => fail Error { message: "Choose local or remote as the worktree base." },
+    }
+    execute(".", "git", ["worktree", "add", "--no-track", "-b", name.clone(), path.clone(), start])?
+    std.os.symlink("../main/PLAN.md", "$path/PLAN.md") catch {
+        std.os.Errno { code } => fail Error { message: "Cannot link PLAN.md: errno $code." },
+    }
+    execute(path, "just", ["setup"])?
+}
+
+priv fn clean(path: str) needs { std.sys.Process } fails { Error, std.sys.IoError } {
+    if !git(path, ["status", "--porcelain", "--untracked-files=normal"])?.is_empty() {
+        fail Error { message: "Commit or stash changes in $path first." }
+    }
+}
+
+priv fn common_dir(path: str) -> str needs { std.sys.Process } fails { Error, std.sys.IoError } {
+    git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
+}
+
+priv fn head_of(path: str, name: str) -> str needs { std.sys.Process } fails { Error, std.sys.IoError } {
+    if path != git(path, ["rev-parse", "--show-toplevel"])? || common_dir(path)? != common_dir(".")? || git(path, ["branch", "--show-current"])? != name {
+        fail Error { message: "The worktree and branch must match the feature name." }
+    }
+    clean(path)?
+    git(path, ["rev-parse", "HEAD"])?
+}
+
+priv fn merge(name: str, title: str) needs { std.sys.Process, std.sys.FsSys } fails { Error, std.sys.IoError } {
+    let head = head_of(worktree_path(name)?, name)?
+    clean(".")?
+    execute(".", "git", ["merge", "--squash", "--ff-only", head.clone()])?
+    execute(".", "git", ["commit", "--message", title.clone(), "--trailer", "Worktree-Head: $head"])?
+}
+
+priv fn cleanup(name: str, remote: bool) needs { std.sys.Process, std.sys.FsSys } fails { Error, std.sys.IoError } {
+    let path = worktree_path(name)?
+    let head = head_of(path, name)?
+    let trailers = git(".", [
+        "log", "refs/heads/main", "--fixed-strings", "--grep", "Worktree-Head: $head",
+        "--format=%(trailers:key=Worktree-Head,valueonly)",
+    ])?
+    if !trailers.split("\n").contains(head) {
+        fail Error { message: "Squash the current worktree commit into main first." }
+    }
+    let branch = "refs/heads/$name"
+    if remote && !git(".", ["ls-remote", "--branches", "origin", branch.clone()])?.is_empty() {
+        execute(".", "git", ["push", "--force-with-lease=$branch:$head", "--delete", "origin", branch.clone()])?
+    }
+    execute(".", "git", ["worktree", "remove", path])?
+    execute(".", "git", ["update-ref", "-d", branch, head])?
+}
+
+priv fn dispatch(args: Vec<str>) needs { std.sys.Process, std.sys.Stdio, std.sys.FsSys, std.os.Libc } fails { Error, std.sys.IoError } {
+    if args.is_empty() || (args.len() == 1 && args[0] == "list") { return list()? }
+    if args.len() == 3 && args[0] == "add" { return add(args[1], args[2])? }
+    let merging = args[0] == "merge"
+    let required: u64 = if merging { 3 } else { 2 }
+    let remote = args.len() == required + 1 && args[required] == "--delete-remote"
+    if (!merging && args[0] != "remove") || (args.len() != required && !remote) {
+        fail Error { message: "Usage: worktrees list | add NAME local|remote | merge NAME TITLE [--delete-remote] | remove NAME [--delete-remote]" }
+    }
+    if merging { merge(args[1], args[2])? }
+    cleanup(args[1], remote)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.sys.FsSys, std.os.Libc } {
+        dispatch(std.os.args()) catch {
+            Error { message } => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            },
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("$path: $kind")
+                return 1
+            },
+        }
+        0
+    }
+}
