@@ -16,6 +16,15 @@ compiler-build:
     just setup
     blood build --release -o ../bin/clot
 
+install:
+    just compiler-build
+    mkdir --parents "$HOME/.local/bin"
+    test ! -e "$HOME/.local/bin/clot" || test -L "$HOME/.local/bin/clot"
+    ln --symbolic \
+        --force \
+        --no-target-directory \
+        "$PWD/bin/clot" "$HOME/.local/bin/clot"
+
 compiler-static:
     just setup
     nix build --out-link tmp/release
