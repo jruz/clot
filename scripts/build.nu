@@ -15,8 +15,12 @@ def main [
 
     ^just compiler-static
     mkdir $DIST_DIR
-    ^install --mode=755 bin/clot-musl $ARTIFACT
+    let digest = (^sandbox --network none -- sh -c 'exec bin/clot-musl run scripts/artifact.clot -- --source bin/clot-musl --destination "$1"' sh $ARTIFACT
+        | str trim)
     let manifest = (release-manifest $version)
+    if $digest != ($manifest.platforms | get $SYSTEM | get hash) {
+        error make {msg: 'Clot artifact hash differs from the release manifest'}
+    }
     print $"Runtime libraries: ($manifest.platforms | get $SYSTEM | get runtimeLibraries | to json --raw)"
     ($manifest
         | to json --indent 2

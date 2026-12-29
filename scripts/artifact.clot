@@ -1,0 +1,10 @@
+type Artifact {
+  source: String
+  destination: String
+}
+
+fn main() {
+  let binary = cli(Artifact)?
+  let installed = install_executable(binary.source, binary.destination)?
+  sha256_sri(binary.destination)?
+}
