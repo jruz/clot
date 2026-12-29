@@ -1,0 +1,67 @@
+namespace ip_info
+
+@derive(std.Json)
+priv struct Location { ip: str, city: str, country: str }
+priv struct IpAddress { value: str }
+priv enum Provider { AdGuard, Other { ip: IpAddress } }
+
+priv fn valid_ip(ip: str) -> bool {
+    let parts = ip.split(".")
+    if parts.len() != 4 { return false }
+    for part in parts {
+        if part.is_empty() || part.len() > 3 { return false }
+        if part.len() > 1 && part.starts_with("0") { return false }
+        let value: u64 = 0
+        for i in 0..part.len() {
+            let c = part.byte(i)
+            if c < '0' || c > '9' { return false }
+            value = value * 10 + (c - '0').to_u64()
+        }
+        if value > 255 { return false }
+    }
+    true
+}
+
+priv fn classify(ip: IpAddress) -> Provider {
+    if ip.value == "100.64.0.1" || ip.value == "100.64.0.2" { return .AdGuard }
+    .Other(ip.clone())
+}
+
+priv fn capture(name: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.Nonzero, std.sys.IoError } {
+    let cmd = std.sys.command(name)
+    cmd.args = args.clone()
+    std.sys.Process.run(cmd)?.stdout.clone()
+}
+
+pub fn main() -> u8 fails { std.sys.Nonzero, std.sys.IoError, std.json.Bad } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let offline = args.len() == 1 && args[0] == "--offline"
+        if !offline && !(args.len() == 1 && args[0] == "--live") {
+            std.sys.Stdio.eprintln("use --offline or --live")
+            return 1
+        }
+        let json = if offline {
+            r#"{"ip":"192.0.2.1","city":"Berlin","country":"DE"}"#
+        } else { capture("curl", ["-fsS", "https://ipinfo.io/json"])? }
+        let info = std.json.decode<Location>(json)?
+        if !valid_ip(info.ip) {
+            std.sys.Stdio.eprintln("invalid public IPv4 address")
+            return 1
+        }
+        let dns = if offline { "Global: 100.64.0.1" } else { capture("resolvectl", ["dns"])? }
+        let line = dns.trim().split("\n")[0].trim().replace("\t", " ")
+        let words = line.split(" ")
+        let value = words[words.len()-1]
+        if !valid_ip(value) {
+            std.sys.Stdio.eprintln("invalid DNS IPv4 address")
+            return 1
+        }
+        let provider = match classify(IpAddress { value: value.clone() }) {
+            .AdGuard => "AdGuard",
+            .Other(ip) => ip.value.clone(),
+        }
+        std.sys.Stdio.write_out("${info.ip} ${info.city} ${info.country} $provider\n")?
+        0
+    }
+}

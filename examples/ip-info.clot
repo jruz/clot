@@ -1,0 +1,95 @@
+extern curl
+extern resolvectl
+
+newtype IpAddress(String) where valid_ip
+
+type Location {
+  ip: IpAddress
+  city: String
+  country: String
+}
+
+enum Provider { AdGuard, Other(IpAddress) }
+
+fn location() -> Result<Location> {
+  curl -fsS https://ipinfo.io/json
+  | from json
+}
+
+fn dns() -> Result<IpAddress> {
+  resolvectl dns
+  | lines
+  | first?
+  | words
+  | last?
+  | IpAddress.parse
+}
+
+fn classify(ip: IpAddress) -> Provider {
+  match ip {
+    "100.64.0.1" | "100.64.0.2" => AdGuard,
+    other => Other(other)
+  }
+}
+
+fn main() {
+  let info = location()?
+  let provider = dns()? | classify
+
+  {
+    ip: info.ip
+    city: info.city
+    country: info.country
+    dns: provider
+  }
+}
+
+test "classifies AdGuard" {
+  assert classify(IpAddress("100.64.0.1")) == AdGuard
+  assert classify(IpAddress("100.64.0.2")) == AdGuard
+}
+
+test "preserves unknown providers" {
+  let ip = IpAddress("8.8.8.8")
+  assert classify(ip) == Other(ip)
+}
+
+test "decodes location" {
+  mock curl => """
+    {"ip":"1.2.3.4","city":"Berlin","country":"DE"}
+  """
+  let info = location()?
+  assert info.ip == IpAddress("1.2.3.4")
+  assert info.city == "Berlin"
+  assert info.country == "DE"
+}
+
+test "rejects invalid IP addresses" {
+  mock curl => """
+    {"ip":"invalid","city":"Berlin","country":"DE"}
+  """
+  assert location() is Err
+}
+
+test "handles network failures" {
+  mock curl {
+    status: 7
+    stderr: "Connection refused"
+  }
+  assert location() is Err
+}
+
+test "resolves DNS provider" {
+  mock resolvectl => "Global: 100.64.0.1"
+  assert dns()? == IpAddress("100.64.0.1")
+}
+
+test "returns complete network information" {
+  mock curl => """
+    {"ip":"1.2.3.4","city":"Berlin","country":"DE"}
+  """
+  mock resolvectl => "Global: 100.64.0.1"
+  let result = main()?
+  assert result.dns == AdGuard
+  assert result.city == "Berlin"
+}

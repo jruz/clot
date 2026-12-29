@@ -1,0 +1,22 @@
+newtype IpAddress(String) where valid_ip
+
+enum Provider { AdGuard, Other }
+
+fn classify(ip: IpAddress) -> Provider {
+  match ip {
+    "100.64.0.1" => AdGuard,
+    "100.64.0.2" => AdGuard,
+    _ => Other
+  }
+}
+
+fn label(provider: Provider) -> String {
+  match provider {
+    AdGuard => "AdGuard",
+    Other => "Other"
+  }
+}
+
+fn main() {
+  IpAddress.parse(read_line())? | classify | label | print
+}
