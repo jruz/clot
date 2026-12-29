@@ -152,7 +152,7 @@ priv fn inspect_block(mut plan: Inspection, graph: Linker, b: Block, move locals
             .Print => { let _ = stack.pop()?; note(mut plan, graph, at, "OUTPUT", "stdout"); .Unit },
             .Read => { note(mut plan, graph, at, "INPUT", "stdin"); .Unit },
             .TextStage(op) => {
-                let count: u64 = match op { .Trim | .Lowercase | .Sort => 1, .Replace => 3, _ => 2 }
+                let count = 1 + text_arg_count(op)
                 for _ in 0..count { let _ = stack.pop()? }
                 .Unit
             },
