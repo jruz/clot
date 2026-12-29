@@ -1,0 +1,85 @@
+{
+  "accountSid": "AC-offline",
+  "applications": [
+    {
+      "friendly_name": "Reception",
+      "sid": "AP-reception",
+      "sms_fallback_method": "POST",
+      "sms_fallback_url": null,
+      "sms_method": "POST",
+      "sms_url": null,
+      "status_callback": null,
+      "status_callback_method": "POST",
+      "voice_caller_id_lookup": "false",
+      "voice_fallback_method": "POST",
+      "voice_fallback_url": null,
+      "voice_method": "POST",
+      "voice_url": "https://example.invalid/voice"
+    }
+  ],
+  "messagingServices": [
+    {
+      "friendly_name": "Alerts",
+      "sid": "MG-alerts",
+      "fallback_method": "POST",
+      "fallback_url": null,
+      "inbound_method": "POST",
+      "inbound_request_url": "https://example.invalid/sms",
+      "use_inbound_webhook_on_number": "false"
+    },
+    {
+      "friendly_name": "Support",
+      "sid": "MG-support",
+      "fallback_method": "POST",
+      "fallback_url": null,
+      "inbound_method": "POST",
+      "inbound_request_url": null,
+      "use_inbound_webhook_on_number": "true"
+    }
+  ],
+  "numbers": [
+    {
+      "sid": "PN-desk",
+      "sms_application_sid": "",
+      "sms_fallback_method": "POST",
+      "sms_fallback_url": "",
+      "sms_method": "POST",
+      "sms_url": "",
+      "status_callback": "",
+      "status_callback_method": "POST",
+      "trunk_sid": "",
+      "voice_application_sid": "AP-reception",
+      "voice_caller_id_lookup": "false",
+      "voice_fallback_method": "POST",
+      "voice_fallback_url": "",
+      "voice_method": "POST",
+      "voice_url": ""
+    }
+  ],
+  "serverlessServices": [
+    {"friendly_name": "Router", "sid": "ZS-router", "unique_name": "router"}
+  ],
+  "studioFlows": [
+    {"friendly_name": "Welcome", "sid": "FW-welcome", "status": "published"}
+  ],
+  "webhooks": {
+    "keys": [{"friendlyName": "Office", "id": "key-office"}],
+    "operations": [
+      {"createdAt": "2026-01-01T00:00:00Z", "id": "op-office", "resourceId": "rule-office", "status": "COMPLETED"}
+    ],
+    "rules": [
+      {
+        "id": "rule-office",
+        "friendlyName": "Office",
+        "matchType": "PREFIX_MATCH",
+        "prefix": "https://example.invalid/",
+        "settings": [{"percentage": "100", "settingId": "setting-office"}]
+      }
+    ],
+    "settings": [{"friendlyName": "Office", "id": "setting-office", "type": "CUSTOMER"}]
+  },
+  "senderResponses": [
+    {"serviceSid": "MG-support", "phone_numbers": []},
+    {"serviceSid": "MG-alerts", "phone_numbers": [{"sid": "PN-desk"}]}
+  ]
+}

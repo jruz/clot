@@ -1,0 +1,78 @@
+type Options { file: String }
+
+type Entry {
+  kind: String
+  stem: String
+  extension: String
+}
+
+type Directory {
+  folder: String
+  entries: List<Entry>
+  existingOutputs: List<String>
+}
+
+type Track {
+  source: String
+  destination: String
+}
+
+fn directory(file: String) -> Result<Directory> {
+  read_file(file)? | from json
+}
+
+fn isFlac(extension: String) -> Bool {
+  match extension {
+    "flac" | "flaC" | "flAc" | "flAC" => true,
+    "fLac" | "fLaC" | "fLAc" | "fLAC" => true,
+    "Flac" | "FlaC" | "FlAc" | "FlAC" => true,
+    "FLac" | "FLaC" | "FLAc" | "FLAC" => true,
+    _ => false
+  }
+}
+
+fn track(folder: String, output: String, entry: Entry) -> Track {
+  let name = [entry.stem, entry.extension] | join "."
+  let mp3 = [entry.stem, "mp3"] | join "."
+  Track {
+    source: path_join(folder, name)
+    destination: path_join(output, mp3)
+  }
+}
+
+fn collision(item: Track, existing: List<String>) -> String {
+  existing | filter { path => path == item.destination } | join ""
+}
+
+fn command(item: Track) -> List<String> {
+  ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
+   "-i", item.source, "-map", "0:a:0", "-map", "0:v?", "-map_metadata", "0",
+   "-c:a", "libmp3lame", "-b:a", "320k", "-c:v", "copy", "-id3v2_version", "3",
+   item.destination]
+}
+
+fn plan(output: String, tracks: List<Track>, existing: List<String>) -> String {
+  let conflicts = tracks
+    | map { item => collision(item, existing) }
+    | filter { path => path != "" }
+    | join ", "
+  match conflicts {
+    "" => { output: output, commands: tracks | par_map 4 timeout 30000 { item => command(item) } } | to json,
+    paths => ["flac-to-mp3: output already exists: ", paths] | join ""
+  }
+}
+
+fn main() {
+  let options = cli(Options)?
+  let input = directory(options.file)?
+  let output = path_join(input.folder, "mp3")
+  let tracks = input.entries
+    | filter { entry => entry.kind == "file" }
+    | filter { entry => isFlac(entry.extension) }
+    | map { entry => track(input.folder, output, entry) }
+  let sources = tracks | map { item => item.source } | join ""
+  match sources {
+    "" => ["flac-to-mp3: no FLAC files in ", input.folder] | join "",
+    _ => plan(output, tracks, input.existingOutputs)
+  }
+}

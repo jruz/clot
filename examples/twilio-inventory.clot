@@ -1,0 +1,118 @@
+type Options { file: String }
+
+type Application {
+  friendly_name: String
+  sid: String
+  sms_fallback_method: String
+  sms_fallback_url: Option<String>
+  sms_method: String
+  sms_url: Option<String>
+  status_callback: Option<String>
+  status_callback_method: String
+  voice_caller_id_lookup: String
+  voice_fallback_method: String
+  voice_fallback_url: Option<String>
+  voice_method: String
+  voice_url: Option<String>
+}
+
+type MessagingService {
+  friendly_name: String
+  sid: String
+  fallback_method: String
+  fallback_url: Option<String>
+  inbound_method: String
+  inbound_request_url: Option<String>
+  use_inbound_webhook_on_number: String
+}
+
+type PhoneNumber {
+  sid: String
+  sms_application_sid: String
+  sms_fallback_method: String
+  sms_fallback_url: String
+  sms_method: String
+  sms_url: String
+  status_callback: String
+  status_callback_method: String
+  trunk_sid: String
+  voice_application_sid: String
+  voice_caller_id_lookup: String
+  voice_fallback_method: String
+  voice_fallback_url: String
+  voice_method: String
+  voice_url: String
+}
+
+type ServerlessService { friendly_name: String, sid: String, unique_name: String }
+type Flow { friendly_name: String, sid: String, status: String }
+type Key { friendlyName: String, id: String }
+type Setting { friendlyName: String, id: String, type: String }
+type Reference { percentage: String, settingId: String }
+
+type Rule {
+  friendlyName: Option<String>
+  id: String
+  matchType: String
+  prefix: Option<String>
+  settings: List<Reference>
+  value: Option<String>
+}
+
+type Operation {
+  createdAt: String
+  id: String
+  resourceId: Option<String>
+  status: String
+}
+
+type Webhooks {
+  keys: List<Key>
+  operations: List<Operation>
+  rules: List<Rule>
+  settings: List<Setting>
+}
+
+type Sender { sid: String }
+type SenderResponse { serviceSid: String, phone_numbers: List<Sender> }
+type SenderPool { serviceSid: String, numberSids: List<String> }
+
+type Snapshot {
+  accountSid: String
+  applications: List<Application>
+  messagingServices: List<MessagingService>
+  numbers: List<PhoneNumber>
+  serverlessServices: List<ServerlessService>
+  studioFlows: List<Flow>
+  webhooks: Webhooks
+  senderResponses: List<SenderResponse>
+}
+
+fn snapshot(file: String) -> Result<Snapshot> {
+  read_file(file)? | from json
+}
+
+fn senderPool(service: MessagingService, responses: List<SenderResponse>) -> Result<SenderPool> {
+  let response = responses | filter { page => page.serviceSid == service.sid } | first?
+  SenderPool {
+    serviceSid: service.sid
+    numberSids: response.phone_numbers | map { sender => sender.sid }
+  }
+}
+
+fn main() {
+  let options = cli(Options)?
+  let input = snapshot(options.file)?
+  let pools = input.messagingServices
+    | par_map 4 timeout 30000 { service => senderPool(service, input.senderResponses)? }
+  {
+    accountSid: input.accountSid
+    applications: input.applications
+    messagingServices: input.messagingServices
+    numbers: input.numbers
+    senderPools: pools
+    serverlessServices: input.serverlessServices
+    studioFlows: input.studioFlows
+    webhooks: input.webhooks
+  } | to json
+}
