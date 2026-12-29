@@ -152,6 +152,10 @@ priv fn routine(mut p: Parser, mut m: Module, move f: Signature) fails { Diagnos
 
 priv fn compile(source: str) -> Module fails { Diagnostic } {
     let p = tokenize(source, true)?
+    compile_tokens(mut p)?
+}
+
+priv fn compile_tokens(mut p: Parser) -> Module fails { Diagnostic } {
     let m = Module {}
     let tests: Vec<u64> = []
     let functions: Vec<Signature> = []

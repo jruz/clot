@@ -55,9 +55,11 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             },
         }
         if formatting {
-            let formatted = format_dns(source) catch {
+            let formatted = format_source(source) catch {
                 e => {
                     report(path, source, e)
+                    let hint = format_hint(e.message)
+                    if !hint.is_empty() { std.sys.Stdio.eprintln("help: $hint") }
                     return 1
                 },
             }

@@ -1,47 +1,81 @@
 namespace clot
 
-priv fn spacing(previous: str, current: str, depth: u64) -> str {
-    if current == "}" && depth > 0 { return if depth == 1 { "\n" } else { "\n  " } }
-    if depth == 1 && (previous == "{" || previous == "}") { return "\n  " }
-    if depth == 2 && (previous == "{" || previous == ",") { return "\n    " }
-    if previous == "(" || previous == "." || "().?:,".contains(current) { return "" }
+priv fn format_hint(message: str) -> str {
+    if message == "expected identifier" { return "add a name here, for example 'value'" }
+    if message == "expected string" { return "add a quoted string, for example \"example\"" }
+    if message == "unterminated string" { return "close the string with \"" }
+    if message == "unterminated multiline string" { return "close the string with \"\"\"" }
+    if message == "expected declaration" { return "start with extern, type, enum, newtype, fn or test" }
+    if message.starts_with("expected '") { return "insert ${message[9..message.len()]} here" }
+    ""
+}
+
+priv fn indentation(depth: u64) -> str {
+    let spaces = ""
+    for _ in 0..depth { spaces.push("  ") }
+    spaces
+}
+
+priv fn comments(mut output: str, gap: str, depth: u64) {
+    for line in gap.split("\n") {
+        if (try line.find("//")) is .Ok(start) {
+            if output.ends_with("\n") { output.push(indentation(depth)) }
+            else if !output.is_empty() { output.push(" ") }
+            output.push(line[start..line.len()])
+            output.push("\n")
+        } else if !output.is_empty() && !output.ends_with("\n") { output.push("\n") }
+    }
+}
+
+priv fn spacing(previous: str, current: str, next: str, depth: u64, newline: bool, multiline_pipe: bool) -> str {
+    if depth > 0 {
+        if current == "}" { return "\n${indentation(depth - 1)}" }
+        if depth == 1 && current == "{" && (previous == "?" || previous == ")") { return "\n\n  " }
+        let statement = depth == 1 && (current == "let" || current == "mock" || current == "assert")
+        let field = next == ":" || (depth > 1 && previous == ",")
+        if previous == "{" || statement || field || (current == "|" && multiline_pipe) || newline {
+            return "\n${indentation(depth)}"
+        }
+    }
+    if previous == "(" || previous == "." || previous == "<" || "().?:,<>".contains(current) { return "" }
     " "
 }
 
-priv fn format_dns(source: str) -> str fails { Diagnostic } {
-    let p = lex(source)?
-    let _ = parse(mut p)?
+priv fn format_source(source: str) -> str fails { Diagnostic } {
+    let p = tokenize(source, true)?
+    let module = compile_tokens(mut p)?
+    let multiline_pipe = false
     let output = ""
     let previous = ""
     let end: u64 = 0
     let depth: u64 = 0
     let declaration = true
-    let inline = false
-    for token in p.tokens {
+    let kind = ""
+    for i in 0..p.tokens.len() {
+        let token = p.tokens[i]
         let word = token.text
-        let gap = source[end..token.at].trim()
-        if word.is_empty() && gap.is_empty() { break }
-        if declaration {
-            if !output.is_empty() { output.push("\n\n") }
-            inline = word == "enum"
-        }
-        if !gap.is_empty() {
-            if !declaration { output.push("\n") }
-            let indent = if depth == 2 { "    " } else if depth == 1 { "  " } else { "" }
-            for line in gap.lines() {
-                output.push("$indent${line.trim()}\n")
-            }
+        let gap = source[end..token.at]
+        if gap.contains("//") {
+            comments(mut output, gap, depth)
             if word.is_empty() { return output }
-            output.push(if word != "}" { indent } else if depth == 2 { "  " } else { "" })
-        } else if !declaration {
-            output.push(spacing(previous, word, depth))
+            output.push(indentation(if word == "}" && depth > 0 { depth - 1 } else { depth }))
+        } else if word.is_empty() { break }
+        else if declaration {
+            if !output.is_empty() { output.push(if kind == "extern" && word == "extern" { "\n" } else { "\n\n" }) }
+        } else {
+            output.push(spacing(previous, word, p.tokens[i+1].text, depth, gap.contains("\n"), multiline_pipe))
         }
         output.push(word)
-        if !inline {
+        if declaration {
+            kind = word.clone()
+            multiline_pipe = false
+        }
+        if depth == 1 && previous == "{" && kind == "fn" { multiline_pipe = module.externs.contains(word) }
+        if kind != "enum" {
             if word == "{" { depth += 1 }
             if word == "}" { depth -= 1 }
         }
-        declaration = depth == 0 && (word == "}" || (previous == "where" && word == "valid_ip"))
+        declaration = depth == 0 && (word == "}" || (kind == "extern" && !declaration) || (previous == "where" && word == "valid_ip"))
         previous = word.clone()
         end = token.at + word.len()
     }
@@ -51,8 +85,8 @@ priv fn format_dns(source: str) -> str fails { Diagnostic } {
 
 test "format in source order without decoding literals" {
     let input = r#"fn main(){read_line()|print} enum E{A,B} fn f(x:E)->String{match x{_=>"é  \t\""}}"#
-    let result = format_dns(input)?
+    let result = format_source(input)?
     assert result.starts_with("fn main() {\n  read_line() | print\n}\n\nenum E { A, B }")
     assert result.contains(r#"_ => "é  \t\"""#)
-    assert format_dns(result)? == result
+    assert format_source(result)? == result
 }
