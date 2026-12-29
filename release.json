@@ -3,8 +3,9 @@
   "platforms": {
     "x86_64-linux": {
       "asset": "clot-linux-x86_64",
-      "hash": "sha256-B57BlS17Pyu7yfSZn+ZD7PF8GysaRPvQzBQojFlAXXQ=",
+      "hash": "sha256-ej5Sd/n8tAqtXHDFNVzD2vKLjCjKELreHRWkG1THADY=",
       "runtimeLibraries": [
+        "libcurl.so.4",
         "libc.so.6"
       ]
     }
