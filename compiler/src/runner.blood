@@ -29,19 +29,25 @@ priv fn run_tests(tests: Module, sources: Vec<SourceFile>, allowed: Vec<str>, co
 priv fn run_case(m: Module, item: Case, allowed: Vec<str>, hits: Hits, cpu_count: u64) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
     let effects = Effects { testing: true, overrides: item.overrides.clone(), system: SystemInputs { cpu_count }, allowed: allowed.clone(), mocks: item.mocks.clone(), http: item.http.clone() }
     let result = evaluate(m, item.block, Map.new(), mut effects, hits, 0)?
-    check_result(result)?
+    if result is .Err { at, message, .. } { fail Diagnostic { at, message: message.clone() } }
 }
 
-priv fn check_result(value: Value) fails { Diagnostic } {
-    if value is .Err { at, message } { fail Diagnostic { at, message: message.clone() } }
+priv fn finish_result(value: Value, sources: Vec<SourceFile>, at: u64) -> u8 needs { std.sys.Stdio } fails { Diagnostic } {
+    if value is .Err { at: origin, message, exit_code } {
+        report_linked(sources, Diagnostic { at: origin, message: message.clone() })
+        return exit_code
+    }
+    if value is .Unit { return 0 }
+    let output = display(value)
+    if !output.is_empty() { print_value(output, at)? }
+    0
 }
 
-priv fn run_main(m: Module, end: u64, inputs: SystemInputs) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
-    let .Some(entry) = m.routines.get_view("main") else { fail Diagnostic { at: end, message: "missing main" } }
-    let .Some(signature) = m.signatures.get_view("main") else { fail Diagnostic { at: end, message: "missing main" } }
-    let locals = if signature.params.is_empty() { Map.new() } else { bind_arguments(m, signature, inputs.args)? }
+priv fn run_main(graph: Linker, end: u64, inputs: SystemInputs) -> u8 needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
+    let .Some(entry) = graph.program.routines.get_view("main") else { fail Diagnostic { at: end, message: "missing main" } }
+    let .Some(signature) = graph.program.signatures.get_view("main") else { fail Diagnostic { at: end, message: "missing main" } }
+    let locals = if signature.params.is_empty() { Map.new() } else { bind_arguments(graph.program, signature, inputs.args)? }
     let effects = Effects { testing: false, system: inputs.clone() }
-    let result = evaluate(m, entry, move locals, mut effects, Hits {}, 0)?
-    check_result(result)?
-    if !(result is .Unit) { print_value(display(result), 0)? }
+    let result = evaluate(graph.program, entry, move locals, mut effects, Hits {}, 0)?
+    finish_result(result, graph.sources, 0)?
 }

@@ -9,7 +9,7 @@ priv enum Value {
     Record { fields: Map<str, Value> },
     Variant { tag: str, payload: Vec<Value> },
     List { items: Vec<Value> },
-    Err { message: str, at: u64 },
+    Err { message: str, at: u64, exit_code: u8 = 1 },
 }
 
 priv fn integer_order(lhs: Value, rhs: Value, greater: bool) -> Value {

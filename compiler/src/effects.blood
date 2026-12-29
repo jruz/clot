@@ -56,7 +56,7 @@ priv fn run_process(cmd: std.sys.Command, stdin: str) -> std.sys.Output needs { 
     child.close()?
 }
 
-priv fn execute(command: Command, effects: Effects, mut stack: Vec<Value>) -> Value needs { std.sys.Process } fails { Diagnostic, Raised } {
+priv fn execute(command: Command, effects: Effects, mut stack: Vec<Value>) -> Value needs { std.sys.Process, std.sys.Stdio } fails { Diagnostic, Raised } {
     let cmd = std.sys.command(command.id.text)
     if command.cwd.contains("\x00") { fail problem(command.id, "working directory cannot contain NUL") }
     cmd.cwd = command.cwd.clone()
@@ -80,7 +80,7 @@ priv fn execute(command: Command, effects: Effects, mut stack: Vec<Value>) -> Va
     process_response(command, output, false)?
 }
 
-priv fn process_response(command: Command, output: std.sys.Output, mocked: bool) -> Value fails { Raised } {
+priv fn process_response(command: Command, output: std.sys.Output, mocked: bool) -> Value needs { std.sys.Stdio } fails { Diagnostic, Raised } {
     let name = command.id.text.clone()
     let message = match output.status {
         .Code(code) if !(command.mode is .Exec) => {
@@ -90,14 +90,22 @@ priv fn process_response(command: Command, output: std.sys.Output, mocked: bool)
             fields.insert("stderr", .Text(output.stderr.clone()))
             return .Record(fields)
         },
-        .Code(code) if code == 0 => { return .Text(output.stdout.clone()) },
+        .Code(0) => {
+            if !mocked && !output.stderr.is_empty() {
+                std.sys.Stdio.write_err_bytes(output.stderr) catch {
+                    std.sys.IoError { .. } => { fail problem(command.id, "cannot write command stderr") },
+                }
+            }
+            return .Text(output.stdout.clone())
+        },
         .Code(code) if mocked => "exit status $code",
         .Code(code) => "$name exited with status $code",
         .Signal(number) => "$name terminated by signal $number",
         .Unknown => "$name ended with unknown status",
     }
     if !output.stderr.is_empty() { message.push(": ${output.stderr}") }
-    fail Raised { value: invalid(message, command.id.at) }
+    let exit_code: u8 = match output.status { .Code(code) => code, _ => 1 }
+    fail Raised { value: .Err { message, at: command.id.at, exit_code } }
 }
 
 priv fn read_value(at: u64) -> Value needs { std.sys.Stdio } fails { Diagnostic } {

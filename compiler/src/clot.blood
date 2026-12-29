@@ -124,13 +124,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 let .Some(actual) = system_inputs(args, typed, true) else { return 1 }
                 inputs = actual
             }
-            run_main(graph.program, source.len(), inputs) catch {
-                e => {
-                    report_linked(graph.sources, e)
-                    return 1
-                },
+            return run_main(graph, source.len(), inputs) catch {
+                e => { report_linked(graph.sources, e); return 1 },
             }
-            return 0
         }
         let program = checked(source) catch {
             e => {

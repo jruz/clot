@@ -40,8 +40,8 @@ priv fn parallel_map(jobs: u64, m: Module, closure: Closure, items: Vec<Value>, 
         let result = evaluate(m, closure.body, move bindings, mut job, hits, depth) catch {
             Diagnostic { at, message } => { return .Err(.Invalid(Diagnostic { at, message: "job $i: $message" })) },
         }
-        if result is .Err { at, message } {
-            let error = invalid("job $i: $message", at)
+        if result is .Err { at, message, exit_code } {
+            let error: Value = .Err { message: "job $i: $message", at, exit_code }
             if options.settled { return .Ok(JobResult { value: error, calls: job.calls }) }
             return .Err(.Failed(error))
         }
