@@ -1,0 +1,66 @@
+namespace clot
+
+@derive(std.Json)
+priv struct ApiChanges {
+    removed: Vec<str> = [],
+    changed: Vec<str> = [],
+    added: Vec<str> = [],
+    dependencies: Vec<str> = [],
+    suggestion: str = "patch",
+}
+
+priv fn api_changes(before: PublicApi, after: PublicApi) -> ApiChanges {
+    let diff = ApiChanges {}
+    for old in before.functions {
+        let found = false
+        for current in after.functions {
+            if old.name != current.name { continue }
+            found = true
+            if old.signature != current.signature {
+                diff.changed.push("${old.signature} => ${current.signature}")
+            } else {
+                for i in 0..old.arguments.len() {
+                    let a = old.arguments[i]
+                    let b = current.arguments[i]
+                    if std.json.encode(a.choices) != std.json.encode(b.choices) {
+                        diff.changed.push("${old.name}: ${a.name} choices changed")
+                    }
+                }
+            }
+        }
+        if !found { diff.removed.push(old.signature.clone()) }
+    }
+    for current in after.functions {
+        if !(before.functions.any { old => old.name == current.name }) { diff.added.push(current.signature.clone()) }
+    }
+    for command in after.externs {
+        if !before.externs.contains(command) { diff.dependencies.push(command.clone()) }
+    }
+    if !diff.added.is_empty() { diff.suggestion = "minor" }
+    if !diff.removed.is_empty() || !diff.changed.is_empty() || !diff.dependencies.is_empty() { diff.suggestion = "major" }
+    diff
+}
+
+priv fn diff_text(diff: ApiChanges) -> str {
+    let text = ""
+    for item in diff.removed { text.push("Removed: $item\n") }
+    for item in diff.changed { text.push("Changed: $item\n") }
+    for item in diff.added { text.push("Added: $item\n") }
+    for command in diff.dependencies { text.push("New external: $command\n") }
+    text.push("Suggested bump (functions and declared commands): ${diff.suggestion}\n")
+    text
+}
+
+priv fn diff_command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.len() != 3 && !(args.len() == 4 && args[3] == "--json") {
+        std.sys.Stdio.eprintln("usage: clot diff OLD.clot NEW.clot [--json]")
+        if args.len() == 2 && is_help(args[1]) { return 0 }
+        return 1
+    }
+    let .Some(before) = read_api(args[1]) else { return 1 }
+    let .Some(after) = read_api(args[2]) else { return 1 }
+    let diff = api_changes(public_api(before, ""), public_api(after, ""))
+    if args.len() == 4 { std.sys.Stdio.write_out("${std.json.encode(diff)}\n")? }
+    else { std.sys.Stdio.write_out(diff_text(diff))? }
+    0
+}
