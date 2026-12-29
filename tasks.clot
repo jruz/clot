@@ -1,0 +1,41 @@
+extern blood
+extern env
+extern nix
+
+fn compiler(args: List<String>) -> Result<String> {
+  let output = capture_in(args, "compiler", "")
+  let log = [output.stdout, output.stderr] | join "" | trim
+  match output.status == 0 {
+    true => log,
+    false => log | fail
+  }
+}
+
+pub fn check() -> Result<String> {
+  let checked = compiler(["blood", "check"])?
+  let linted = compiler(["blood", "lint"])?
+  [checked, linted] | join "\n"
+}
+
+pub fn build() -> Result<String> {
+  let directory = make_dir_all("bin")?
+  compiler(["blood", "build", "--release", "-o", "../bin/clot"])
+}
+
+pub fn coverage(file: String) -> Result<String> {
+  env("./bin/clot", "test", file, "--coverage") | trim
+}
+
+pub fn test() -> Result<String> {
+  let built = build()? | print
+  let directory = make_dir_all("tmp")?
+  let units = compiler(["blood", "test"])? | print
+  let checks = env("./bin/clot", "run", "scripts/test.clot")
+  let ip = coverage("examples/ip-info.clot")? | print
+  coverage("examples/readiness.clot")
+}
+
+pub fn build_static() -> Result<String> {
+  let built = nix("build")
+  "result/bin/clot"
+}

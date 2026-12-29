@@ -39,6 +39,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let formatting = args.len() == 2 && args[0] == "fmt"
         let run = args.len() >= 2 && args[0] == "run"
         let running = run || (args.len() == 2 && args[0] == "vm")
+        if !testing && !formatting && !running && task_request(args) {
+            return provide { std.sys.FsSys, Directory } { task_command(args)? }
+        }
         let allowed: Vec<str> = []
         let path = if testing || running || formatting { args[1].clone() } else if args.len() == 1 {
             args[0].clone()
