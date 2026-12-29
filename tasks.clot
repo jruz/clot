@@ -1,3 +1,5 @@
+import "./scripts/worktrees" as trees
+
 extern blood
 extern env
 extern nix
@@ -22,6 +24,10 @@ fn command(dir: String, args: List<String>) -> Result<String> {
 
 fn compiler(args: List<String>) -> Result<String> {
   command("compiler", args)
+}
+
+pub fn worktrees(action: String, args: List<String>, --delete-remote: Bool) -> Result<String> {
+  trees.dispatch(action, args, delete_remote)
 }
 
 pub fn fix() -> Result<String> {

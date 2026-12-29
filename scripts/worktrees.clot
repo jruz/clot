@@ -1,0 +1,142 @@
+extern git
+extern jq
+extern ln
+extern pwd
+
+fn require(ok: Bool, message: String) -> Result<String> {
+  match ok {
+    true => "",
+    false => message | fail
+  }
+}
+
+fn run(dir: String, args: List<String>) -> Result<String> {
+  let result = capture_in(args, dir, "")
+  match result.status == 0 {
+    true => result.stdout,
+    false => [args | first?, " failed: ", result.stderr, result.stdout] | join "" | fail
+  }
+}
+
+fn status(path: String) -> Result<String> {
+  let state = run(path, ["git", "--no-optional-locks", "status", "--short", "--branch"])?
+  [path, state] | join "\n"
+}
+
+fn list() -> Result<String> {
+  let raw = git("worktree", "list", "--porcelain", "-z")
+  let filter = """split("\u0000\u0000") | map(select(length > 0) | split("\u0000") | select(index("bare") == null) | .[0] | ltrimstr("worktree "))"""
+  let records = capture_in(["jq", "-Rs", filter], ".", raw)
+  let parsed = require(records.status == 0, records.stderr)?
+  let paths: List<String> = records.stdout | from json?
+  paths | map { path => status(path)? } | join "" | trim
+}
+
+fn worktree_path(name: String) -> Result<String> {
+  let root = pwd("-P")
+  let location = require(root | ends_with "/main\n", "Run this recipe from the main worktree.")?
+  let top = require(git("rev-parse", "--show-toplevel") == root, "Run from the worktree root.")?
+  let branch = require(git("branch", "--show-current") == "main\n", "Check out main first.")?
+  let valid = capture(["jq", "-en", "--arg", "name", name, """$name != "main" and ($name | test("^[a-z0-9]+(-[a-z0-9]+)*\\z"))"""])
+  let checked = require(valid.status == 0, "Use a lowercase feature name separated by hyphens.")?
+  path_join(path_parent(root)?, name)
+}
+
+fn remote_main() -> Result<String> {
+  let fetched = git("fetch", "origin", "refs/heads/main:refs/remotes/origin/main")
+  "refs/remotes/origin/main"
+}
+
+fn add(name: String, base: String) -> Result<String> {
+  let path = worktree_path(name)?
+  let plan = require(is_file("PLAN.md")?, "Create PLAN.md in main first.")?
+  let start = match base {
+    "local" => "refs/heads/main",
+    "remote" => remote_main()?,
+    _ => "Choose local or remote as the worktree base." | fail
+  }
+  let created = git("worktree", "add", "--no-track", "-b", name, path, start)
+  let linked = ln("-sT", "../main/PLAN.md", path_join(path, "PLAN.md"))
+  let bin = make_dir_all(path_join(path, "bin"))?
+  let tmp = make_dir_all(path_join(path, "tmp"))?
+  path
+}
+
+fn clean(path: String) -> Result<String> {
+  let changes = run(path, ["git", "status", "--porcelain", "--untracked-files=normal"])?
+  require(changes == "", ["Commit or stash changes in ", path, " first."] | join "")
+}
+
+fn head_of(path: String, name: String) -> Result<String> {
+  let error = "The worktree and branch must match the feature name."
+  let top = run(path, ["git", "rev-parse", "--show-toplevel"])?
+  let root = require(top == [path, "\n"] | join "", error)?
+  let common = ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]
+  let repo = require(run(path, common)? == run(".", common)?, error)?
+  let branch = run(path, ["git", "branch", "--show-current"])?
+  let named = require(branch == [name, "\n"] | join "", error)?
+  let ready = clean(path)?
+  run(path, ["git", "rev-parse", "HEAD"])? | trim
+}
+
+fn delete_remote(branch: String, head: String) -> Result<String> {
+  match git("ls-remote", "--branches", "origin", branch) {
+    "" => "",
+    _ => git("push", ["--force-with-lease=", branch, ":", head] | join "", "--delete", "origin", branch)
+  }
+}
+
+fn cleanup(name: String, remote: Bool) -> Result<String> {
+  let path = worktree_path(name)?
+  let head = head_of(path, name)?
+  let marker = ["Worktree-Head: ", head] | join ""
+  let trailers = git("log", "refs/heads/main", "--fixed-strings", "--grep", marker, "--format=%(trailers:key=Worktree-Head,valueonly)")
+  let matches = trailers | lines | filter { value => value == head } | join ""
+  let merged = require(matches != "", "Squash the current worktree commit into main first.")?
+  let branch = ["refs/heads/", name] | join ""
+  let deleted = match remote {
+    true => delete_remote(branch, head)?,
+    false => ""
+  }
+  let removed = git("worktree", "remove", path)
+  let dropped = git("update-ref", "-d", branch, head)
+  ["Removed ", name] | join ""
+}
+
+fn merge(name: String, title: String, remote: Bool) -> Result<String> {
+  let head = head_of(worktree_path(name)?, name)?
+  let ready = clean(".")?
+  let merged = git("merge", "--squash", "--ff-only", head) | print
+  let committed = git("commit", "--message", title, "--trailer", ["Worktree-Head: ", head] | join "") | print
+  cleanup(name, remote)
+}
+
+fn change(action: String, args: List<String>, remote: Bool, usage: String) -> Result<String> {
+  let name = args | first?
+  let value = args | last?
+  let arity = require(args == [name, value], usage)?
+  match action {
+    "add" => match remote { false => add(name, value)?, true => usage | fail },
+    _ => merge(name, value, remote)?
+  }
+}
+
+fn remove(args: List<String>, remote: Bool, usage: String) -> Result<String> {
+  let name = args | first?
+  let arity = require(args == [name], usage)?
+  cleanup(name, remote)
+}
+
+pub fn dispatch(action: String, args: List<String>, delete_remote: Bool) -> Result<String> {
+  let usage = "Usage: clot worktrees list | add NAME local|remote | merge NAME TITLE [--delete-remote] | remove NAME [--delete-remote]"
+  let empty: List<String> = []
+  match action {
+    "list" => match args == empty {
+      true => match delete_remote { false => list()?, true => usage | fail },
+      false => usage | fail
+    },
+    "add" | "merge" => change(action, args, delete_remote, usage)?,
+    "remove" => remove(args, delete_remote, usage)?,
+    _ => usage | fail
+  }
+}

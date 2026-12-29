@@ -58,16 +58,6 @@
         '';
         installPhase = "install -Dm755 clot $out/bin/clot";
       };
-      worktrees = pkgs.stdenvNoCC.mkDerivation {
-        name = "clot-worktrees";
-        src = ./host;
-        nativeBuildInputs = [ blood ];
-        buildPhase = ''
-          export HOME=$TMPDIR
-          blood build --release -o worktrees
-        '';
-        installPhase = "install -Dm755 worktrees $out/bin/worktrees";
-      };
       benchmarkSandbox =
         pkgs.runCommand "comparison-sandbox" { nativeBuildInputs = [ pkgs.makeWrapper ]; }
           ''
@@ -98,7 +88,6 @@
       '';
       development = with pkgs; [
         devBlood
-        worktrees
         clang
         gh
         git
@@ -118,7 +107,7 @@
     in
     {
       packages.x86_64-linux = {
-        inherit blood sysroot worktrees;
+        inherit blood sysroot;
         default = clot;
       };
       devShells.x86_64-linux.default = pkgs.mkShell {

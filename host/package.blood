@@ -1,1 +1,0 @@
-Package { name: "worktrees", entry: "worktrees.main", ffi: Ffi { symbols: [] } }
