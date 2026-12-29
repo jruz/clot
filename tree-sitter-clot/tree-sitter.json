@@ -1,0 +1,18 @@
+{
+  "grammars": [
+    {
+      "name": "clot",
+      "scope": "source.clot",
+      "path": ".",
+      "file-types": [
+        "clot"
+      ],
+      "highlights": "queries/highlights.scm",
+      "locals": "queries/locals.scm",
+      "tags": "queries/tags.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0"
+  }
+}
