@@ -1,0 +1,141 @@
+extern env
+extern cc
+extern expr
+extern rm
+
+fn require(condition: Bool, message: String) -> Result<String> {
+  match condition {
+    true => "",
+    false => message | fail
+  }
+}
+
+fn expect_failure(result: ProcessOutput, context: String) -> Result<String> {
+  let status = require(result.status != 0, ["Unexpected success: ", context] | join "")?
+  require(result.stdout == "", [context, "unexpected stdout:", result.stdout] | join "\n")
+}
+
+fn expect_prefix(stderr: String, pattern: String) -> Result<String> {
+  let matched = capture(["expr", stderr, ":", pattern])
+  require(matched.status == 0, ["Expected diagnostic prefix:", pattern, stderr, matched.stderr] | join "\n")
+}
+
+fn build(path: String) -> Result<String> {
+  let source = exec(["env", "./bin/clot", path])
+  let saved = write_file("tmp/dns.c", source)?
+  exec(["cc", "-std=c11", "-pedantic-errors", "-O2", "tmp/dns.c", "-o", "tmp/dns"])
+}
+
+fn classify(input: String, label: String) -> Result<String> {
+  let result = capture_in(["env", "tmp/dns"], ".", input)
+  let status = require(result.status == 0, [input, result.stderr] | join "\n")?
+  let expected = [label, "\n"] | join ""
+  require(result.stdout == expected, ["Expected ", label, " for ", input, ", got ", result.stdout] | join "")
+}
+
+fn reject(source: String, diagnostic: String) -> Result<String> {
+  let saved = write_file("tmp/error.clot", source)?
+  let result = capture(["env", "./bin/clot", "tmp/error.clot"])
+  let rejected = expect_failure(result, diagnostic)?
+  let location = expect_prefix(result.stderr, "tmp/error[.]clot:[1-9][0-9]*:[1-9][0-9]*: ")?
+  require(result.stderr | contains diagnostic, [diagnostic, result.stderr] | join "\n")
+}
+
+fn format_pass(dns: String) -> Result<String> {
+  let formatted = exec(["env", "./bin/clot", "fmt", "tmp/format.clot"])
+  let canonical = require(formatted == dns, ["Unexpected formatter output:", formatted] | join "\n")?
+  formatted
+}
+
+fn check_format(dns: String) -> Result<String> {
+  let compact = [dns | words | join " ", " "] | join ""
+  let compacted = write_file("tmp/format.clot", compact)?
+  let first_pass = write_file("tmp/format.clot", format_pass(dns)?)?
+  let second_pass = write_file("tmp/format.clot", format_pass(dns)?)?
+  let malformed_input = write_file("tmp/format.clot", dns | replace "=> Other" "Other")?
+  let malformed = capture(["env", "./bin/clot", "fmt", "tmp/format.clot"])
+  let failed = expect_failure(malformed, "malformed match arm")?
+  require(malformed.stderr | contains "expected '=>'\n    _ Other\n      ^", malformed.stderr)
+}
+
+fn check_dns(dns: String) -> Result<String> {
+  let compiled = build("examples/dns.clot")?
+  let adguard = classify("100.64.0.2\n", "AdGuard")?
+  let other = classify("192.0.2.77\n", "Other")?
+  let formatted = check_format(dns)?
+  let unknown_function = reject(dns | replace "| classify" "| clasify", "functions accepting String: classify")?
+  let missing_variant = reject(dns | replace "Other => \"Other\"" "", "add 'Other => ...' returning String")?
+  reject(dns | replace "| classify " "", "expected Provider, found String")
+}
+
+fn invalid_ip(input: String) -> Result<String> {
+  let result = capture_in(["env", "tmp/dns"], ".", input)
+  expect_failure(result, input)
+}
+
+fn check_typed(dns: String) -> Result<String> {
+  let typed = ["newtype IpAddress(String) where valid_ip", dns] | join "\n"
+    | replace "ip: String" "ip: IpAddress"
+    | replace "read_line()" "IpAddress.parse(read_line())?"
+    | replace "100.64.0.2" "255.0.0.1"
+  let typed_file = write_file("tmp/typed.clot", typed)?
+  let compiled = build("tmp/typed.clot")?
+  let adguard = classify("255.0.0.1\r\n", "AdGuard")?
+  let other = classify("203.0.113.8", "Other")?
+  let invalid_inputs = ["256.1.1.1", "01.2.3.4", "1.2.3", "1.2.3.4.", "bad"] | map { input => invalid_ip(input)? }
+  let literal = typed | replace "IpAddress.parse(read_line())?" "IpAddress(\"100.64.0.1\")"
+  let literal_file = write_file("tmp/literal.clot", literal)?
+  let literal_compiled = build("tmp/literal.clot")?
+  let literal_result = classify("", "AdGuard")?
+  let invalid_literal = reject(literal | replace "IpAddress(\"100.64.0.1\")" "IpAddress(\"256.1.1.1\")", "invalid IPv4")?
+  let leading_zero = reject(typed | replace "255.0.0.1" "0.1.2.03", "0 to 255 without leading zeros")?
+  let missing_other = reject(typed | replace "Other => \"Other\"" "", "missing match arm: Other")?
+  let missing_default = reject(typed | replace "_ => Other" "", "missing match arm: _")?
+  let unparsed_input = reject(typed | replace "IpAddress.parse(read_line())?" "read_line()", "expected IpAddress")?
+  reject(typed | replace "match ip" "match stranger", "expected 'ip'")
+}
+
+fn check_script(file: String) -> Result<String> {
+  let tests = exec(["env", "./bin/clot", "test", "examples/ip-info.clot"])
+  let passed = require(tests | contains "7 passed, 0 failed", tests)?
+  let script = read_file("examples/ip-info.clot")?
+  let missing_extern = write_file(file, script | replace "extern curl" "")?
+  let undeclared = capture(["env", "./bin/clot", "test", file])
+  let rejected = expect_failure(undeclared, "undeclared curl")?
+  let diagnostic = require(undeclared.stderr | contains "undeclared command: curl", undeclared.stderr)?
+  let changed_city = write_file(file, script | replace "info.city == \"Berlin\"" "info.city == \"Paris\"")?
+  let failed = capture(["env", "./bin/clot", "test", file])
+  let failure = require(failed.status != 0, failed.stdout)?
+  let location = expect_prefix(failed.stderr, "tmp/script[.]clot:[0-9][0-9]*:3: assertion failed")?
+  require(failed.stdout | contains "FAIL decodes location", failed.stdout)
+}
+
+fn check_mocks(file: String) -> Result<String> {
+  let fixture = write_file(file, """extern printf
+fn text() -> Result<String> { printf "%s" "hello; echo unexpected" }
+fn proxy() -> Result<String> { text() }
+test "mocked" {
+  mock printf => "fake"
+  assert proxy()? == "fake"
+}
+test "real" {
+  assert proxy()? == "hello; echo unexpected"
+}""")?
+  let blocked = capture(["env", "./bin/clot", "test", file])
+  let denied = require(blocked.status != 0, blocked.stdout)?
+  let summary = require(blocked.stdout | contains "1 passed, 1 failed", blocked.stdout)?
+  let isolated = require(blocked.stderr | contains "unmocked command: printf", blocked.stderr)?
+  let allowed = exec(["env", "./bin/clot", "test", file, "--allow", "printf"])
+  require(allowed | contains "2 passed, 0 failed", allowed)
+}
+
+fn main() {
+  let dns = read_file("examples/dns.clot")?
+  let plain = check_dns(dns)?
+  let typed = check_typed(dns)?
+  let cleaned = exec(["rm", "tmp/format.clot", "tmp/dns", "tmp/dns.c", "tmp/typed.clot", "tmp/literal.clot", "tmp/error.clot"])
+  let file = "tmp/script.clot"
+  let script = check_script(file)?
+  let mocks = check_mocks(file)?
+  exec(["rm", file])
+}
