@@ -96,8 +96,8 @@ priv fn api_text(api: PublicApi, coverage: bool, check: bool) -> str {
     text
 }
 
-priv fn doc_command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    let usage = "usage: clot doc [FILE] [--json] [--check] [--coverage] [--search TEXT]"
+priv fn doc_command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, std.sys.Process, std.tasks.Tasks, Transport } fails { std.sys.IoError } {
+    let usage = "usage: clot doc [FILE] [--json|--html|--test] [--check] [--coverage] [--search TEXT]"
     let file = ""
     let query = ""
     let i: u64 = 1
@@ -106,12 +106,24 @@ priv fn doc_command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fa
         i += 1
         if is_help(arg) { std.sys.Stdio.write_out("$usage\n")?; return 0 }
         if arg == "--search" && i < args.len() && !args[i].starts_with("-") { query = args[i].clone(); i += 1; continue }
-        if arg == "--check" || arg == "--coverage" || arg == "--json" { continue }
+        if arg == "--html" || arg == "--test" || arg == "--check" || arg == "--coverage" || arg == "--json" { continue }
         if arg.starts_with("-") || !file.is_empty() { std.sys.Stdio.eprintln(usage); return 1 }
         file = arg.clone()
     }
     let .Some(graph) = read_api(if file.is_empty() { "tasks.clot" } else { file.clone() }) else { return 1 }
+    if args.contains("--test") {
+        if args.len() != (if file.is_empty() { 2 } else { 3 }) || graph.program.cases.is_empty() {
+            std.sys.Stdio.eprintln("--test requires inline tests and no other options")
+            return 1
+        }
+        return run_tests(graph.program, graph.sources, [], false)?
+    }
     let api = public_api(graph, query)
+    if args.contains("--html") {
+        if args.contains("--json") || args.contains("--coverage") || args.contains("--check") { std.sys.Stdio.eprintln(usage); return 1 }
+        std.sys.Stdio.write_out(api_html(api))?
+        return 0
+    }
     let check = args.contains("--check")
     if args.contains("--json") { std.sys.Stdio.write_out("${std.json.encode(api)}\n")? }
     else { std.sys.Stdio.write_out(api_text(api, args.contains("--coverage"), check))? }
