@@ -1,0 +1,157 @@
+namespace clot
+
+@derive(std.Json)
+priv struct Fingerprint {
+    id: str,
+    interface: str,
+    implementation: str,
+    group: str,
+    dependencies: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct GroupFingerprint {
+    id: str,
+    members: Vec<str>,
+    interface: str,
+    implementation: str,
+}
+
+@derive(std.Json)
+priv struct Fingerprints {
+    compiler: str,
+    target: str,
+    definitions: Vec<Fingerprint> = [],
+    groups: Vec<GroupFingerprint> = [],
+}
+
+priv fn encode_parts(values: Vec<str>) -> str { std.json.encode(values) }
+
+priv fn fingerprint_hash(values: Vec<str>) -> str {
+    std.enc.hex_32(std.crypto.sha256(std.json.encode(values)))
+}
+
+priv fn type_identity(graph: Linker, ty: str, mut visiting: Set<str>) -> str fails { NotFound } {
+    if (try ty.find("<")) is .Ok(i) {
+        return "${ty[0..i]}<${type_identity(graph, ty[i+1..ty.len()-1].clone(), mut visiting)?}>"
+    }
+    let name = source_name(ty)
+    if ty.starts_with("record@") { name = "record" }
+    else if (try ty.find(":")) is .Ok(i) && ty.starts_with("m") {
+        let file = std.num.parse_u64(ty[1..i]) catch { _ => { fail NotFound {} } }
+        name = "${graph.sources.get(file)?.path}::$name"
+    }
+    if !visiting.insert(ty.clone()) { return name }
+    defer { let _ = visiting.remove(ty) }
+    let m = graph.program
+    if m.newtypes.get_view(ty) is .Some(rule) { return "$name:${rule is .IPv4}" }
+    let parts: Vec<str> = []
+    if m.records.get_view(ty) is .Some(fields) {
+        for field in fields.keys_view() {
+            let t = fields.get(field)?
+            parts.push(fingerprint_hash([field.clone(), type_identity(graph, t.text, mut visiting)?]))
+        }
+        parts.sort()
+        return "$name:record:${std.json.encode(parts)}"
+    }
+    for tag in m.variants.keys_view() {
+        let .Some(v) = m.variants.get_view(tag) else { continue }
+        if v.owner != ty { continue }
+        let payload = if v.payload is .Some(t) { type_identity(graph, t.text, mut visiting)? } else { "" }
+        parts.push(fingerprint_hash([source_name(tag), payload]))
+    }
+    if parts.is_empty() { return name }
+    parts.sort()
+    "$name:enum:${std.json.encode(parts)}"
+}
+
+priv fn signature_identity(graph: Linker, f: Signature) -> str fails { NotFound } {
+    let .Some(path) = declaration_path(graph, f) else { fail NotFound {} }
+    let exported = graph.exports.get_view(path) is .Some(names) && names.contains(source_name(f.id.text))
+    let visiting: Set<str> = Set.new()
+    let parts: Vec<str> = ["$exported", "${f.output.is_some()}"]
+    for p in f.params {
+        parts.push(encode_parts([p.id.text.clone(), p.flag.clone(), p.short.clone(), "${p.rest}", type_identity(graph, p.ty.text, mut visiting)?]))
+    }
+    parts.push(type_identity(graph, f.result, mut visiting)?)
+    std.json.encode(parts)
+}
+
+priv fn body_identity(file: SourceFile, def: Definition) -> str fails { Diagnostic } {
+    let p = script_tokens(file.source[def.start..def.end])?
+    let start = p.tokens.len() - 1
+    let depth: u64 = 0
+    while start > 0 {
+        start -= 1
+        let t = p.tokens[start].text
+        if t == "}" { depth += 1 }
+        if t == "{" { depth -= 1 }
+        if depth == 0 { break }
+    }
+    let body: Vec<str> = []
+    for i in start..p.tokens.len()-1 {
+        let t = p.tokens[i].text
+        let next = p.tokens[i+1].text
+        if t == "," && (next == "}" || next == "]" || next == ")") { continue }
+        body.push(t.clone())
+    }
+    let calls: Vec<str> = []
+    for call in def.calls { calls.push(call.target.clone()) }
+    encode_parts([std.json.encode(body), std.json.encode(calls)])
+}
+
+priv fn fingerprints(graph: Linker, target: str) -> Fingerprints fails { Diagnostic, NotFound } {
+    let refs = function_refs(graph)
+    let keys: Map<str, str> = Map.new()
+    for key in refs.keys_view() { keys.insert(refs.get(key)?.id.clone(), key.clone()) }
+    if keys.len() != graph.program.signatures.len() { fail NotFound {} }
+    let definitions = indexed_graph(graph, refs)
+    let index = dependency_index(definitions.definitions)
+    let result = Fingerprints { compiler: COMPILER_VERSION, target: target.clone() }
+    let effects = infer_capabilities(definitions)?
+    for members in index.groups {
+        let interfaces: Vec<str> = []
+        let bodies: Vec<str> = []
+        for id in members {
+            let node = index.nodes.get(id)?
+            let def = definitions.definitions[node]
+            let summary = effects.definitions[node]
+            let key = keys.get(id)?
+            let file = graph.sources[refs.get(key)?.file]
+            let signature = signature_identity(graph, graph.program.signatures.get(key)?)?
+            let inputs = encode_parts([COMPILER_VERSION, target.clone(), id.clone()])
+            let interface = fingerprint_hash([inputs.clone(), signature, std.json.encode(summary.declared), std.json.encode(summary.inferred)])
+            let implementation = if graph.program.routines.contains(key) {
+                fingerprint_hash([inputs.clone(), body_identity(file, def)?])
+            } else { fingerprint_hash([inputs.clone(), "missing body"]) }
+            interfaces.push(interface.clone())
+            bodies.push(implementation.clone())
+            result.definitions.push(Fingerprint {
+                id: id.clone(), interface, implementation, group: members[0].clone(), dependencies: def.dependencies.clone(),
+            })
+        }
+        result.groups.push(GroupFingerprint {
+            id: members[0].clone(), members: members.clone(), interface: fingerprint_hash(interfaces), implementation: fingerprint_hash(bodies),
+        })
+    }
+    result.definitions.sort_by { a, b => a.id.cmp(b.id) }
+    result.groups.sort_by { a, b => a.id.cmp(b.id) }
+    result
+}
+
+priv fn fingerprint_command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.len() != 3 || args[2] != "--json" {
+        std.sys.Stdio.eprintln("usage: clot fingerprint FILE --json")
+        return 1
+    }
+    let .Some(source) = read_source(args[1]) else { return 1 }
+    let .Some(graph) = linked_source(args[1], source, false) else { return 1 }
+    let .Some(cpu) = std.os.host_arch_raw() else { std.sys.Stdio.eprintln("unknown target architecture"); return 1 }
+    let arch = match cpu { .X86_64 => "x86_64", .Aarch64 => "aarch64" }
+    let report = fingerprints(graph, "$arch-${std.os.target()}") catch {
+        Diagnostic { at, message } => { report_linked(graph.sources, Diagnostic { at, message }); return 1 },
+        NotFound { .. } => { std.sys.Stdio.eprintln("incomplete definition graph"); return 1 },
+    }
+    std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+    0
+}

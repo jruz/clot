@@ -50,17 +50,33 @@ priv fn index_calls(mut def: Definition, block: Block, base: u64, ids: Map<str, 
     }
 }
 
-priv fn definition_graph(graph: Linker) -> DefinitionGraph {
+priv fn declaration_path(graph: Linker, f: Signature) -> Option<str> {
+    for file in graph.sources {
+        if f.id.at >= file.start && f.id.at < file.start + file.source.len() { return .Some(file.path.clone()) }
+    }
+    .None
+}
+
+priv fn function_refs(graph: Linker) -> Map<str, FunctionRef> {
     let ids: Map<str, FunctionRef> = Map.new()
     for key in graph.program.signatures.keys_view() {
         let .Some(f) = graph.program.signatures.get_view(key) else { continue }
         for i in 0..graph.sources.len() {
             let file = graph.sources[i]
             if f.declaration < file.start || f.end > file.start + file.source.len() { continue }
-            ids.insert(key.clone(), FunctionRef { id: "${file.path}::${source_name(key)}", file: i })
+            let .Some(path) = declaration_path(graph, f) else { continue }
+            ids.insert(key.clone(), FunctionRef { id: "$path::${source_name(key)}", file: i })
             break
         }
     }
+    ids
+}
+
+priv fn definition_graph(graph: Linker) -> DefinitionGraph {
+    indexed_graph(graph, function_refs(graph))
+}
+
+priv fn indexed_graph(graph: Linker, ids: Map<str, FunctionRef>) -> DefinitionGraph {
     let result = DefinitionGraph {}
     let reverse: Map<str, Vec<str>> = Map.new()
     for key in ids.keys_view() {
