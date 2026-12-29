@@ -1,16 +1,21 @@
 namespace clot
 
-priv enum Tool { Format, FormatCheck, Check, Test(TestOptions) }
+priv enum Tool { Format, FormatCheck, Check, CheckJson, Test(TestOptions) }
 priv struct TestOptions { allowed: Vec<str> = [], coverage: bool = false }
 
 priv fn read_source(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    let output = DiagnosticOutput {}
+    load_source(path, mut output)
+}
+
+priv fn load_source(path: str, mut output: DiagnosticOutput) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
     let source = std.sys.Fs.read_text(path) catch {
         std.Malformed { .. } => {
-            std.sys.Stdio.eprintln("$path: expected UTF-8")
+            emit_diagnostic(mut output, path, "", .None, "expected UTF-8")
             return .None
         },
         std.sys.IoError { .. } => {
-            std.sys.Stdio.eprintln("$path: cannot read source")
+            emit_diagnostic(mut output, path, "", .None, "cannot read source")
             return .None
         },
     }
@@ -18,11 +23,22 @@ priv fn read_source(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio 
 }
 
 priv fn linked_source(path: str, source: str, coverage: bool) -> Option<Linker> needs { std.sys.Fs, std.sys.Stdio } {
+    let output = DiagnosticOutput {}
+    link_source(path, source, coverage, mut output)
+}
+
+priv fn link_source(path: str, source: str, coverage: bool, mut output: DiagnosticOutput) -> Option<Linker> needs { std.sys.Fs, std.sys.Stdio } {
     let graph = Linker {}
     graph.program.instrument = coverage
     link(mut graph, module_path(path), source) catch {
         e => {
-            report_linked(graph.sources, e)
+            for file in graph.sources {
+                if e.at >= file.start && e.at <= file.start + file.source.len() {
+                    emit_diagnostic(mut output, file.path, file.source, .Some(e.at - file.start), e.message)
+                    return .None
+                }
+            }
+            emit_diagnostic(mut output, path, "", .None, e.message)
             return .None
         },
     }
@@ -49,26 +65,33 @@ priv fn test_options(args: Vec<str>) -> Option<TestOptions> needs { std.sys.Stdi
 }
 
 priv fn tool_command(root: str, tool: Tool) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { std.sys.IoError } {
+    let output = DiagnosticOutput { json: tool is .CheckJson }
+    let status = run_tool(root, tool, mut output)?
+    if output.json { std.sys.Stdio.write_out("${std.json.encode(output.batch)}\n")? }
+    status
+}
+
+priv fn run_tool(root: str, tool: Tool, mut output: DiagnosticOutput) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { std.sys.IoError } {
     let paths: Vec<str> = []
     let status: u8 = 0
     let info = std.sys.Fs.stat(root) catch {
-        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("$root: cannot inspect path"); return 1 },
+        std.sys.IoError { .. } => { emit_diagnostic(mut output, root, "", .None, "cannot inspect path"); return 1 },
     }
     let recursive = info.kind is .Dir
     if recursive {
         if tool is .Format { std.sys.Stdio.eprintln("use clot fmt --check $root for a directory"); return 1 }
-        status = collect_sources(root, mut paths)
+        status = collect_sources(root, mut paths, mut output)
         paths.sort()
     } else { paths.push(root.clone()) }
     let coverage = tool is .Test(config) && config.coverage
     let ran = false
     for path in paths {
-        let .Some(source) = read_source(path) else { status = 1; continue }
+        let .Some(source) = load_source(path, mut output) else { status = 1; continue }
         if tool is .Format || tool is .FormatCheck {
             if format_file(path, source, tool)? != 0 { status = 1 }
             continue
         }
-        let .Some(graph) = linked_source(path, source, coverage) else { status = 1; continue }
+        let .Some(graph) = link_source(path, source, coverage, mut output) else { status = 1; continue }
         let .Test(options) = tool else { continue }
         if graph.program.cases.is_empty() {
             if recursive { continue }
@@ -83,14 +106,15 @@ priv fn tool_command(root: str, tool: Tool) -> u8 needs { std.os.Libc, std.sys.P
     status
 }
 
-priv fn collect_sources(dir: str, mut paths: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+priv fn collect_sources(dir: str, mut paths: Vec<str>, mut output: DiagnosticOutput) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let entries = std.sys.Fs.list(dir) catch {
-        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("$dir: cannot list directory"); return 1 },
+        std.sys.IoError { .. } => { emit_diagnostic(mut output, dir, "", .None, "cannot list directory"); return 1 },
     }
     let status: u8 = 0
+    entries.sort_by { a, b => a.name.cmp(b.name) }
     for entry in entries {
         if entry.kind is .Dir && entry.name != ".git" {
-            if collect_sources(std.path.join(dir, entry.name), mut paths) != 0 { status = 1 }
+            if collect_sources(std.path.join(dir, entry.name), mut paths, mut output) != 0 { status = 1 }
         } else if entry.kind is .File && entry.name.ends_with(".clot") {
             paths.push(std.path.join(dir, entry.name))
         }

@@ -1,0 +1,96 @@
+namespace clot
+
+@derive(Copy, std.Json)
+priv struct DiagnosticPosition { byte: u64, line: u64, column: u64 }
+@derive(Copy, std.Json)
+priv struct DiagnosticRange { start: DiagnosticPosition, end: DiagnosticPosition }
+@derive(std.Json)
+priv struct CheckError { code: str, path: str, range: Option<DiagnosticRange>, message: str, help: str }
+@derive(std.Json)
+priv struct CheckReport { version: u64 = 1, diagnostics: Vec<CheckError> = [] }
+priv struct DiagnosticOutput { json: bool = false, batch: CheckReport = CheckReport {} }
+
+@derive(Copy)
+priv enum DiagnosticKind { Access, Encoding, Syntax, Import, Duplicate, Name, Mismatch, Constraint }
+priv struct Advice { code: str, help: str }
+
+priv fn diagnostic_kind(message: str) -> DiagnosticKind {
+    if message.starts_with("cannot read module:") || message.starts_with("import cycle:") || message.contains(" does not export ") || message == "expected relative module path" { return .Import }
+    if message.starts_with("expected UTF-8") { return .Encoding }
+    if message == "cannot inspect path" || message == "cannot read source" || message == "cannot list directory" { return .Access }
+    if message.starts_with("duplicate ") { return .Duplicate }
+    if message.starts_with("unknown ") || message.starts_with("undeclared ") { return .Name }
+    if (message.starts_with("expected ") || message.contains(": expected ")) && message.contains(", found ") { return .Mismatch }
+    if message.starts_with("expected ") || message.starts_with("unexpected ") || message.starts_with("unterminated ") || message == "unsupported escape" { return .Syntax }
+    .Constraint
+}
+
+priv fn advice(kind: DiagnosticKind) -> Advice {
+    match kind {
+        .Access => Advice { code: "E001", help: "Clot cannot access the source. Check the path and read permissions." },
+        .Encoding => Advice { code: "E002", help: "The source is not valid UTF-8. Save the file as UTF-8 and check it again." },
+        .Syntax => Advice { code: "E003", help: "Clot expected a different token or value. Check the marked token, quotes and delimiters just before it." },
+        .Import => Advice { code: "E004", help: "The import cannot be resolved. Check the relative path and public names, and remove any import cycle." },
+        .Duplicate => Advice { code: "E005", help: "A name or item occurs twice. Rename it or remove the duplicate declaration." },
+        .Name => Advice { code: "E006", help: "The name is not available here. Check spelling, scope and imports. Declare external commands with extern." },
+        .Mismatch => Advice { code: "E007", help: "The value does not match the expected type or shape. Compare the expression with its declaration and argument order." },
+        .Constraint => Advice { code: "E008", help: "The compiler rejected this construct. Check the reported constraint at the marked expression and rerun clot check PATH." },
+    }
+}
+
+priv fn explanation(code: str) -> Option<str> {
+    let kinds: Vec<DiagnosticKind> = [.Access, .Encoding, .Syntax, .Import, .Duplicate, .Name, .Mismatch, .Constraint]
+    for kind in kinds {
+        let entry = advice(kind)
+        if entry.code == code { return .Some(entry.help.clone()) }
+    }
+    .None
+}
+
+priv fn explain_command(code: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(help) = explanation(code) else {
+        std.sys.Stdio.eprintln("unknown diagnostic code: $code; use clot explain CODE with a code from clot check")
+        return 1
+    }
+    std.sys.Stdio.write_out("$code: $help\n")?
+    0
+}
+
+priv fn advance_position(source: str, from: DiagnosticPosition, end: u64) -> DiagnosticPosition {
+    let line = from.line
+    let column = from.column
+    for c in source[from.byte..end].chars() {
+        if c == 10 { line += 1; column = 1 } else { column += 1 }
+    }
+    DiagnosticPosition { byte: end, line, column }
+}
+
+priv fn diagnostic_range(source: str, at: u64) -> DiagnosticRange {
+    let start = advance_position(source, DiagnosticPosition { byte: 0, line: 1, column: 1 }, at)
+    let end = at
+    if at < source.len() {
+        end = script_token_end(source, at) catch {
+            Diagnostic { .. } => {
+                let next = at + 1
+                while !source.is_char_boundary(next) { next += 1 }
+                next
+            },
+        }
+    }
+    DiagnosticRange { start, end: advance_position(source, start, end) }
+}
+
+priv fn emit_diagnostic(mut output: DiagnosticOutput, path: str, source: str, at: Option<u64>, message: str) needs { std.sys.Stdio } {
+    let entry = advice(diagnostic_kind(message))
+    let code = entry.code.clone()
+    let hint = format_hint(message)
+    let help = if !hint.is_empty() { hint.clone() } else { entry.help.clone() }
+    if output.json {
+        let range: Option<DiagnosticRange> = if at is .Some(offset) { .Some(diagnostic_range(source, offset)) } else { .None }
+        output.batch.diagnostics.push(CheckError { code, path: path.clone(), range, message: message.clone(), help })
+        return
+    }
+    if at is .Some(offset) { report(path, source, Diagnostic { at: offset, message: message.clone() }) }
+    else { std.sys.Stdio.eprintln("$path: $message") }
+    std.sys.Stdio.eprintln("help: $help (clot explain $code)")
+}
