@@ -22,6 +22,7 @@
       devShells.x86_64-linux.default = pkgs.mkShellNoCC {
         packages = with pkgs; [
           sandbox
+          gh
           git
           just
           nushell

@@ -1,0 +1,12 @@
+{
+  "version": "0.0.0",
+  "platforms": {
+    "x86_64-linux": {
+      "asset": "clot-linux-x86_64",
+      "hash": "sha256-B57BlS17Pyu7yfSZn+ZD7PF8GysaRPvQzBQojFlAXXQ=",
+      "runtimeLibraries": [
+        "libc.so.6"
+      ]
+    }
+  }
+}

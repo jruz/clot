@@ -1,0 +1,16 @@
+when:
+  - event: tag
+    ref: refs/tags/v*
+
+steps:
+  - name: PACKAGE
+    image: bash
+    commands:
+      - nix develop --no-update-lock-file --command just release package
+  - name: PUBLISH
+    image: bash
+    environment:
+      GITHUB_TOKEN:
+        from_secret: GITHUB_TOKEN
+    commands:
+      - nix develop --no-update-lock-file --command just release publish

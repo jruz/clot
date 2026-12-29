@@ -13,6 +13,14 @@ compiler-build:
     just setup
     sandbox --workdir /app/compiler -- blood build --release -o ../bin/clot
 
+[positional-arguments]
+package version:
+    nu scripts/build.nu "$1"
+
+[positional-arguments]
+release +ARGS:
+    nu scripts/release.nu "$@"
+
 execution-bench:
     just compiler-build
     nu scripts/execution.nu
@@ -22,7 +30,7 @@ fix:
     just just-fmt-fix
 
 nushell-lint:
-    nu -c 'for f in (glob scripts/*.nu) { nu-check --debug $f }'
+    nu -c 'for f in (glob scripts/**/*.nu) { nu-check --debug $f }'
 
 check:
     just nushell-lint
