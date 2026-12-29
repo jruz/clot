@@ -38,8 +38,10 @@ priv fn check_result(value: Value) fails { Diagnostic } {
 
 priv fn run_main(m: Module, end: u64, inputs: SystemInputs) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
     let .Some(entry) = m.routines.get_view("main") else { fail Diagnostic { at: end, message: "missing main" } }
+    let .Some(signature) = m.signatures.get_view("main") else { fail Diagnostic { at: end, message: "missing main" } }
+    let locals = if signature.params.is_empty() { Map.new() } else { bind_arguments(m, signature, inputs.args)? }
     let effects = Effects { testing: false, system: inputs.clone() }
-    let result = evaluate(m, entry, Map.new(), mut effects, Hits {}, 0)?
+    let result = evaluate(m, entry, move locals, mut effects, Hits {}, 0)?
     check_result(result)?
     if !(result is .Unit) { print_value(display(result), 0)? }
 }

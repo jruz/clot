@@ -6,7 +6,7 @@ priv struct SystemInputs {
     env: Map<str, Option<str>> = Map.new(),
 }
 
-priv fn system_inputs(args: Vec<str>) -> Option<SystemInputs> needs { std.os.Libc, std.sys.Env, std.sys.Stdio } {
+priv fn system_inputs(args: Vec<str>, typed: bool) -> Option<SystemInputs> needs { std.os.Libc, std.sys.Env, std.sys.Stdio } {
     let inputs = SystemInputs { cpu_count: std.os.cpu_count() }
     let i: u64 = 2
     while i < args.len() {
@@ -14,7 +14,15 @@ priv fn system_inputs(args: Vec<str>) -> Option<SystemInputs> needs { std.os.Lib
             inputs.args = args.slice(i+1, args.len())
             break
         }
-        if args[i] != "--allow-env" || i+1 == args.len() || args[i+1].is_empty() || args[i+1].starts_with("-") || args[i+1].contains("=") {
+        if args[i] != "--allow-env" {
+            if !typed && !is_help(args[i]) {
+                std.sys.Stdio.eprintln("expected -- before script arguments")
+                return .None
+            }
+            inputs.args = args.slice(i, args.len())
+            break
+        }
+        if i+1 == args.len() || args[i+1].is_empty() || args[i+1].starts_with("-") || args[i+1].contains("=") {
             std.sys.Stdio.eprintln("expected --allow-env NAME or -- before script arguments")
             return .None
         }

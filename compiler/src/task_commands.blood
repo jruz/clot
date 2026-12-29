@@ -19,45 +19,9 @@ priv fn project_root() -> Option<str> needs { std.sys.Fs, std.sys.FsSys } fails 
     }
 }
 
-priv fn usage(f: Signature) -> str {
-    let line = f.id.text.replace("_", "-")
-    for param in f.params {
-        line.push(" <${param.id.text}: ${param.ty.text}>")
-    }
-    line
-}
-
-priv fn list_commands(graph: Linker) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("Usage: clot TASK [ARG...]\n       clot run|test|fmt|vm FILE\n")?
-    let .Some(names) = graph.exports.get_view("tasks.clot") else { return }
-    let lines: Vec<str> = []
-    for id in names.keys_view() {
-        if graph.program.signatures.get_view(id) is .Some(f) { lines.push(usage(f)) }
-    }
-    lines.sort()
-    for line in lines { std.sys.Stdio.write_out("  $line\n")? }
-}
-
-priv fn task_value(m: Module, param: Parameter, raw: str) -> Value fails { Diagnostic } {
-    let ty = param.ty.text
-    let at = param.id.at
-    let value = if ty == "Bool" || ty == "Int" || ty == "Number" {
-        decode_json(m, raw, ty, at)
-    } else if m.newtypes.contains(ty) {
-        decode_value(m, .Str(raw.clone()), ty, param.id.text, at)
-    } else {
-        cli_value(m, ty, raw, param.id.text, at)
-    }
-    if value is .Err { .. } { fail problem(param.id, "expected $ty for ${param.id.text}") }
-    if value is .Variant { tag, .. } && m.variants.get_view(tag) is .Some(v) && v.payload.is_some() {
-        fail problem(param.id, "task argument must be a plain enum variant")
-    }
-    value
-}
-
 priv fn run_task(graph: Linker, args: Vec<str>) needs { std.os.Libc, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, std.sys.IoError } {
-    if args.is_empty() || args[0] == "--help" || args[0] == "--list" {
-        list_commands(graph)?
+    if args.is_empty() || is_help(args[0]) || args[0] == "--list" {
+        list_commands(graph, args.contains("--json"))?
         return
     }
     let id = args[0].replace("-", "_")
@@ -66,16 +30,11 @@ priv fn run_task(graph: Linker, args: Vec<str>) needs { std.os.Libc, std.sys.Pro
     if !exports.contains(id) { fail missing }
     let .Some(f) = graph.program.signatures.get_view(id) else { fail missing }
     let .Some(body) = graph.program.routines.get_view(id) else { fail missing }
-    if args.len() == 2 && args[1] == "--help" {
-        std.sys.Stdio.write_out("Usage: clot ${usage(f)}\n")?
+    if args.len() > 1 && is_help(args[1]) {
+        show_help(command_help(graph, f, args[0]), args.contains("--json"))?
         return
     }
-    if args.len() != f.params.len()+1 { fail problem(f.id, "usage: clot ${usage(f)}") }
-    let locals: Map<str, Value> = Map.new()
-    for i in 0..f.params.len() {
-        let param = f.params[i]
-        locals.insert(param.id.text.clone(), task_value(graph.program, param, args[i+1])?)
-    }
+    let locals = bind_arguments(graph.program, f, args.slice(1, args.len()))?
     let effects = Effects { testing: false, system: SystemInputs { cpu_count: std.os.cpu_count() } }
     let result = evaluate(graph.program, body, move locals, mut effects, Hits {}, 0)?
     check_result(result)?
@@ -85,8 +44,8 @@ priv fn run_task(graph: Linker, args: Vec<str>) needs { std.os.Libc, std.sys.Pro
 priv fn task_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.FsSys, Directory, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { std.sys.IoError } {
     let graph = Linker {}
     let .Some(root) = project_root()? else {
-        list_commands(graph)?
-        if args.is_empty() || args[0] == "--help" { return 0 }
+        list_commands(graph, args.contains("--json"))?
+        if args.is_empty() || is_help(args[0]) { return 0 }
         std.sys.Stdio.eprintln("no tasks.clot found in this project")
         return 1
     }

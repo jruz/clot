@@ -1,0 +1,132 @@
+namespace clot
+
+@derive(std.Json)
+priv struct ArgumentHelp {
+    name: str,
+    ty: str,
+    flag: str,
+    short: str,
+    required: bool,
+    repeatable: bool,
+    choices: Vec<str>,
+    description: str,
+}
+
+@derive(std.Json)
+priv struct CommandHelp {
+    name: str,
+    usage: str,
+    summary: str,
+    description: str,
+    arguments: Vec<ArgumentHelp>,
+}
+
+priv fn is_help(arg: str) -> bool { arg == "--help" || arg == "-h" }
+
+priv fn source_description(source: str, at: u64) -> str {
+    let lines = source[0..at].clone().split("\n")
+    let start = lines.len()-1
+    while start > 0 && lines[start-1].trim().starts_with("///") { start -= 1 }
+    let result = ""
+    for i in start..lines.len()-1 {
+        let line = lines[i].trim()
+        if i != start { result.push("\n") }
+        result.push(line[3..line.len()].trim())
+    }
+    result
+}
+
+priv fn argument_description(source: str, at: u64) -> str {
+    let line = source[at..source.len()].clone().split("\n")[0].clone()
+    let .Ok(comment) = try line.find("//") else { return "" }
+    let tail = line[0..comment]
+    if tail.contains("{") { return "" }
+    if (try tail.find(",")) is .Ok(comma) && !tail[comma+1..tail.len()].trim().is_empty() { return "" }
+    line[comment+2..line.len()].trim().clone()
+}
+
+priv fn argument_help(m: Module, param: Parameter, source: str) -> ArgumentHelp {
+    let ty = param.ty.text
+    let repeatable = ty.starts_with("List<")
+    let base = if repeatable || ty.starts_with("Option<") { inner_type(ty) } else { ty.clone() }
+    let choices: Vec<str> = []
+    for tag in m.variants.keys_view() {
+        if m.variants.get_view(tag) is .Some(v) && v.owner == base && v.payload.is_none() {
+            choices.push(source_name(tag))
+        }
+    }
+    choices.sort()
+    ArgumentHelp {
+        name: param.id.text.clone(), ty: source_name(base), flag: param.flag.clone(), short: param.short.clone(),
+        required: !cli_optional(param), repeatable, choices, description: argument_description(source, param.id.at),
+    }
+}
+
+priv fn argument_label(arg: ArgumentHelp, detailed: bool) -> str {
+    let label = arg.flag.clone()
+    if detailed && !arg.short.is_empty() { label = "${arg.short}, $label" }
+    if label.is_empty() { label = "<${arg.name}: ${arg.ty}>" }
+    else if arg.ty != "Bool" || arg.repeatable { label.push(" <${arg.ty}>") }
+    if arg.repeatable { label.push("...") }
+    if !detailed && !arg.required { return "[$label]" }
+    label
+}
+
+priv fn command_help(graph: Linker, f: Signature, name: str) -> CommandHelp {
+    let source = graph.sources[0].source
+    let description = source_description(source, f.id.at)
+    let summary = description.split("\n")[0].clone()
+    let arguments: Vec<ArgumentHelp> = []
+    let usage = "clot $name"
+    for param in f.params {
+        let arg = argument_help(graph.program, param, source)
+        usage.push(" ${argument_label(arg, false)}")
+        arguments.push(arg)
+    }
+    CommandHelp { name: name.clone(), usage, summary, description, arguments }
+}
+
+priv fn show_help(info: CommandHelp, json: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if json { std.sys.Stdio.write_out("${std.json.encode(info)}\n")?; return }
+    let text = ""
+    if !info.description.is_empty() { text.push("${info.description}\n\n") }
+    text.push("Usage: ${info.usage}\n")
+    for arg in info.arguments {
+        text.push("\n  ${argument_label(arg, true)}")
+        if !arg.description.is_empty() { text.push("  ${arg.description}") }
+        if !arg.choices.is_empty() {
+            let options = ""
+            for choice in arg.choices {
+                if !options.is_empty() { options.push(", ") }
+                options.push(choice)
+            }
+            text.push("  [$options]")
+        }
+    }
+    text.push("\n  -h, --help  Show help (add --json for structured output)\n")
+    std.sys.Stdio.write_out(text)?
+}
+
+priv fn list_commands(graph: Linker, json: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let ids: Vec<str> = []
+    if graph.exports.get_view("tasks.clot") is .Some(names) {
+        for id in names.keys_view() {
+            if graph.program.signatures.contains(id) { ids.push(id.clone()) }
+        }
+    }
+    ids.sort()
+    let commands: Vec<CommandHelp> = []
+    for id in ids {
+        if graph.program.signatures.get_view(id) is .Some(f) {
+            commands.push(command_help(graph, f, id.replace("_", "-")))
+        }
+    }
+    if json { std.sys.Stdio.write_out("${std.json.encode(commands)}\n")?; return }
+    let text = "Usage: clot TASK [ARG...]\n       clot run|test|fmt|vm FILE\n"
+    for info in commands {
+        text.push("  ${info.usage[5..info.usage.len()]}")
+        if !info.summary.is_empty() { text.push("  ${info.summary}") }
+        text.push("\n")
+    }
+    std.sys.Stdio.write_out(text)?
+}

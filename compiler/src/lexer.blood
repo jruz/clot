@@ -74,6 +74,7 @@ priv fn lex(s: str) -> Parser fails { Diagnostic } { tokenize(s, false)? }
 
 priv fn tokenize(s: str, script: bool) -> Parser fails { Diagnostic } {
     let tokens: Vec<Token> = []
+    let signature_args = false
     let i: u64 = 0
     while i < s.len() {
         let c = s.byte(i)
@@ -82,7 +83,13 @@ priv fn tokenize(s: str, script: bool) -> Parser fails { Diagnostic } {
         } else if c == '/' && i + 1 < s.len() && s.byte(i + 1) == '/' {
             while i < s.len() && s.byte(i) != '\n' { i += 1 }
         } else {
-            let end = if script { script_token_end(s, i)? } else { token_end(s, i)? }
+            if script && c == '(' && tokens.len() >= 2 && tokens[tokens.len()-2].text == "fn" { signature_args = true }
+            if c == '{' { signature_args = false }
+            let end = if signature_args && c == '-' && !s[i..s.len()].starts_with("->") {
+                let j = i + 1
+                while j < s.len() && (letter(s.byte(j)) || digit(s.byte(j)) || s.byte(j) == '-') { j += 1 }
+                j
+            } else if script { script_token_end(s, i)? } else { token_end(s, i)? }
             tokens.push(Token { at: i, text: s[i..end].clone() })
             i = end
         }

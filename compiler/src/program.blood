@@ -1,7 +1,7 @@
 namespace clot
 
 priv struct Variant { owner: str, payload: Option<Token> }
-priv struct Parameter { id: Token, ty: Token }
+priv struct Parameter { id: Token, ty: Token, flag: str = "", short: str = "" }
 priv struct Signature { id: Token, params: Vec<Parameter>, output: Option<Token>, result: str, start: u64 }
 priv struct Module {
     imports: Map<str, Map<str, str>> = Map.new(),

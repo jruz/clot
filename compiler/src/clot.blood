@@ -35,7 +35,7 @@ priv fn report(path: str, source: str, error: Diagnostic) needs { std.sys.Stdio 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, Transport } {
         let args = std.os.args()
-        let testing = args.len() >= 2 && args[0] == "test"
+        let testing = args.len() >= 2 && args[0] == "test" && !is_help(args[1])
         let formatting = args.len() == 2 && args[0] == "fmt"
         let run = args.len() >= 2 && args[0] == "run"
         let running = run || (args.len() == 2 && args[0] == "vm")
@@ -102,7 +102,12 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 }
                 return run_tests(graph.program, graph.sources, allowed, coverage)?
             }
-            let .Some(inputs) = system_inputs(args) else { return 1 }
+            let typed = graph.program.signatures.get_view("main") is .Some(entry) && !entry.params.is_empty()
+            let .Some(inputs) = system_inputs(args, typed) else { return 1 }
+            if !inputs.args.is_empty() && is_help(inputs.args[0]) && graph.program.signatures.get_view("main") is .Some(f) {
+                show_help(command_help(graph, f, "run $path"), inputs.args.contains("--json"))?
+                return 0
+            }
             run_main(graph.program, source.len(), inputs) catch {
                 e => {
                     report_linked(graph.sources, e)

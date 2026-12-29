@@ -141,18 +141,18 @@ priv fn signature(mut p: Parser) -> Signature fails { Diagnostic } {
     let id = name(mut p)?
     expect(mut p, "(")?
     let params: Vec<Parameter> = []
+    let aliases: Set<str> = Set.new()
     let seen: Set<str> = Set.new()
     while !accept(mut p, ")") {
-        let arg = name(mut p)?
-        if !seen.insert(arg.text.clone()) { fail problem(arg, "duplicate parameter") }
-        expect(mut p, ":")?
-        params.push(Parameter { id: arg, ty: type_ref(mut p)? })
+        let param = cli_parameter(mut p)?
+        if !seen.insert(param.id.text.clone()) { fail problem(param.id, "duplicate parameter") }
+        if !param.short.is_empty() && !aliases.insert(param.short.clone()) { fail problem(param.id, "duplicate short flag") }
+        params.push(param)
         if !accept(mut p, ",") {
             expect(mut p, ")")?
             break
         }
     }
-    if id.text == "main" && !params.is_empty() { fail problem(id, "main takes no arguments") }
     let output: Option<Token> = .None
     let result = ""
     if accept(mut p, "->") {

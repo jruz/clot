@@ -35,7 +35,12 @@ module.exports = grammar({
       optional('pub'), 'fn', field('name', $.identifier), '(', optional(commaList($.parameter)), ')',
       optional(seq('->', field('result', $.type_reference))), field('body', $.block),
     ),
-    parameter: $ => seq(field('name', $.identifier), ':', $.type_reference),
+    parameter: $ => seq(choice(
+      field('name', $.identifier),
+      seq(field('name', $.long_flag), optional(seq('(', field('short', $.short_flag), ')'))),
+    ), ':', $.type_reference),
+    long_flag: _ => /--[a-zA-Z][a-zA-Z_0-9-]*/,
+    short_flag: _ => /-[a-zA-Z]/,
     block: $ => seq('{', repeat($.binding), $._expression, '}'),
     binding: $ => seq('let', field('name', $.identifier), '=', field('value', $._expression)),
     test_declaration: $ => seq(
