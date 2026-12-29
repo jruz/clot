@@ -41,9 +41,31 @@ priv fn spacing(previous: str, current: str, next: str, depth: u64, newline: boo
     " "
 }
 
+priv fn format_module(mut p: Parser) -> Module fails { Diagnostic } {
+    if !(p.tokens.any { t => t.text == "import" || t.text == "pub" }) {
+        return compile_tokens(mut p, false)?
+    }
+    let m = Module {}
+    while !peek(p).text.is_empty() {
+        if accept(mut p, "import") {
+            let _ = literal(mut p)?
+            if accept(mut p, "as") { let _ = name(mut p)? }
+            else { let _ = selections(mut p)? }
+            continue
+        }
+        let _ = accept(mut p, "pub")
+        if accept(mut p, "fn") { let _ = signature(mut p)? }
+        else if accept(mut p, "test") {
+            let _ = literal(mut p)?
+            let _ = skip_body(mut p)?
+        } else { declaration(mut p, mut m)? }
+    }
+    m
+}
+
 priv fn format_source(source: str) -> str fails { Diagnostic } {
     let p = script_tokens(source)?
-    let module = compile_tokens(mut p, false)?
+    let module = format_module(mut p)?
     let multiline_pipe = false
     let output = ""
     let previous = ""
@@ -65,21 +87,23 @@ priv fn format_source(source: str) -> str fails { Diagnostic } {
             output.push(indentation(if word == "}" && depth > 0 { depth - 1 } else { depth }))
         } else if word.is_empty() { break }
         else if declaration {
-            if !output.is_empty() { output.push(if kind == "extern" && word == "extern" { "\n" } else { "\n\n" }) }
+            let grouped = kind == word && (kind == "extern" || kind == "import")
+            if !output.is_empty() { output.push(if grouped { "\n" } else { "\n\n" }) }
         } else {
             output.push(spacing(previous, word, p.tokens[i+1].text, depth, gap.contains("\n"), multiline_pipe))
         }
         output.push(word)
         if declaration {
-            kind = word.clone()
+            kind = if word == "pub" { p.tokens[i+1].text.clone() } else { word.clone() }
             multiline_pipe = false
         }
         if depth == 1 && previous == "{" && kind == "fn" { multiline_pipe = module.externs.contains(word) }
-        if kind != "enum" {
+        if kind != "enum" && kind != "import" {
             if word == "{" { depth += 1 }
             if word == "}" { depth -= 1 }
         }
-        declaration = depth == 0 && (word == "}" || (kind == "extern" && !declaration) || (previous == "where" && word == "valid_ip"))
+        let alias = kind == "import" && previous == "as"
+        declaration = depth == 0 && (alias || word == "}" || (kind == "extern" && !declaration) || (previous == "where" && word == "valid_ip"))
         previous = word.clone()
         end = token.at + word.len()
     }
