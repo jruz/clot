@@ -2,7 +2,7 @@ Package {
     name: "clot",
     entry: "clot.main",
     ffi: Ffi {
-        symbols: ["clot_http_*", "chdir"],
+        symbols: ["clot_http_*", "chdir", "isatty"],
         common: Link { c_sources: ["http.c"], libs: ["curl"] },
     },
 }

@@ -1,0 +1,95 @@
+namespace clot
+
+priv extern service Terminal {
+    fn interactive(fd: i32) -> i32 = "isatty"
+}
+
+@derive(Copy)
+priv enum ReviewMode { Run, Effects, Preview, Confirm }
+@derive(Copy)
+priv struct Review { mode: ReviewMode = .Run, json: bool = false }
+
+priv fn review_flag(arg: str) -> Option<ReviewMode> {
+    match arg {
+        "--effects" => .Some(.Effects),
+        "--dry-run" => .Some(.Preview),
+        "--confirm" => .Some(.Confirm),
+        _ => .None,
+    }
+}
+
+priv fn review_options(mut args: Vec<str>) -> Option<Review> needs { std.sys.Stdio } {
+    let review = Review {}
+    let rest: Vec<str> = []
+    let options = true
+    for arg in args {
+        if arg == "--" { options = false }
+        if options && review_flag(arg) is .Some(mode) {
+            if !(review.mode is .Run) {
+                std.sys.Stdio.eprintln("choose one of --effects, --dry-run or --confirm")
+                return .None
+            }
+            review.mode = mode
+        } else { rest.push(arg.clone()) }
+    }
+    if review.mode is .Run { return .Some(review) }
+    args = []
+    options = true
+    for arg in rest {
+        if arg == "--" { options = false }
+        if options && arg == "--json" { review.json = true } else { args.push(arg.clone()) }
+    }
+    if review.mode is .Confirm && review.json {
+        std.sys.Stdio.eprintln("--confirm requires a terminal preview")
+        return .None
+    }
+    if !args.is_empty() && args[0].ends_with(".clot") {
+        let script: Vec<str> = ["run"]
+        for arg in args { script.push(arg.clone()) }
+        args = script
+    }
+    if args.is_empty() || (args[0] == "run" && args.len() < 2) || (args.len() > 1 && (args[0] == "test" || args[0] == "vm" || args[0] == "fmt")) {
+        std.sys.Stdio.eprintln("usage: clot --effects|--dry-run|--confirm TASK | run FILE")
+        return .None
+    }
+    .Some(review)
+}
+
+priv fn ask_to_run() -> bool needs { Terminal, std.sys.Stdio } fails { std.sys.IoError } {
+    let tty = Terminal.interactive(0) == 1 && Terminal.interactive(2) == 1
+    if !tty { std.sys.Stdio.eprintln("confirmation requires a terminal"); return false }
+    std.sys.Stdio.eprintln("Run now? Type yes to continue:")
+    let .Some(line) = read_input(.Line)? else { return false }
+    line.trim() == "yes"
+}
+
+priv fn inspect_main(graph: Linker, inputs: SystemInputs, review: Review) -> bool needs { Terminal, std.sys.Stdio } fails { Diagnostic, std.sys.IoError } {
+    let .Some(f) = graph.program.signatures.get_view("main") else { fail Diagnostic { at: 0, message: "missing main" } }
+    let locals = if review.mode is .Effects || f.params.is_empty() { Map.new() } else { bind_arguments(graph.program, f, inputs.args)? }
+    inspect_entry(graph, f, locals, inputs.args, review)?
+}
+
+priv fn inspect_entry(graph: Linker, f: Signature, locals: Map<str, Value>, args: Vec<str>, review: Review) -> bool needs { Terminal, std.sys.Stdio } fails { Diagnostic, std.sys.IoError } {
+    let .Some(body) = graph.program.routines.get_view(f.id.text) else { fail problem(f.id, "missing command body") }
+    let plan = Inspection { args: args.clone(), generic: review.mode is .Effects }
+    let _ = inspect_block(mut plan, graph, body, locals.clone(), 0) catch {
+        NotFound { .. } => { fail problem(f.id, "incomplete effect analysis") },
+        _ => ?,
+    }
+    if f.result != "()" && f.result != "Result<()>" { note(mut plan, graph, f.id.at, "OUTPUT", "stdout") }
+    if review.json {
+        std.sys.Stdio.write_out("${std.json.encode(plan.sites)}\n")?
+        return false
+    }
+    let text = "Potential effects (all branches; external commands are opaque):\n"
+    for site in plan.sites {
+        let name = std.json.encode(site.target)
+        let where = std.json.encode(site.location)
+        text.push("  ${site.kind}  $name  $where\n")
+    }
+    text.push("${plan.sites.len()} potential effects. No script effects executed.")
+    if !(review.mode is .Confirm) { std.sys.Stdio.write_out("$text\n")?; return false }
+    std.sys.Stdio.eprintln(text)
+    if !ask_to_run()? { fail problem(f.id, "execution cancelled") }
+    true
+}

@@ -19,7 +19,7 @@ priv fn project_root() -> Option<str> needs { std.sys.Fs, std.sys.FsSys } fails 
     }
 }
 
-priv fn run_task(graph: Linker, args: Vec<str>) needs { std.os.Libc, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, std.sys.IoError } {
+priv fn run_task(graph: Linker, args: Vec<str>, review: Review) needs { Terminal, std.os.Libc, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, std.sys.IoError } {
     if args.is_empty() || is_help(args[0]) || args[0] == "--list" {
         list_commands(graph, args.contains("--json"))?
         return
@@ -34,14 +34,15 @@ priv fn run_task(graph: Linker, args: Vec<str>) needs { std.os.Libc, std.sys.Pro
         show_help(command_help(graph, f, args[0]), args.contains("--json"))?
         return
     }
-    let locals = bind_arguments(graph.program, f, args.slice(1, args.len()))?
+    let locals = if review.mode is .Effects { Map.new() } else { bind_arguments(graph.program, f, args.slice(1, args.len()))? }
+    if !(review.mode is .Run) && !inspect_entry(graph, f, locals, [], review)? { return }
     let effects = Effects { testing: false, system: SystemInputs { cpu_count: std.os.cpu_count() } }
     let result = evaluate(graph.program, body, move locals, mut effects, Hits {}, 0)?
     check_result(result)?
     if !(result is .Unit) { print_value(display(result), f.id.at)? }
 }
 
-priv fn task_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.FsSys, Directory, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { std.sys.IoError } {
+priv fn task_command(args: Vec<str>, review: Review) -> u8 needs { Terminal, std.os.Libc, std.sys.FsSys, Directory, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { std.sys.IoError } {
     let graph = Linker {}
     let .Some(root) = project_root()? else {
         list_commands(graph, args.contains("--json"))?
@@ -65,7 +66,7 @@ priv fn task_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.FsSys, D
     link(mut graph, "tasks.clot", source) catch {
         e => { report_linked(graph.sources, e); return 1 },
     }
-    run_task(graph, args) catch {
+    run_task(graph, args, review) catch {
         Diagnostic { at, message } => { report_linked(graph.sources, Diagnostic { at, message }); return 1 },
         _ => ?,
     }

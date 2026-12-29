@@ -33,14 +33,15 @@ priv fn report(path: str, source: str, error: Diagnostic) needs { std.sys.Stdio 
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, Transport } {
+    provide { Terminal, std.os.Libc, std.sys.Host, std.tasks.PoolTasks, Transport } {
         let args = std.os.args()
+        let .Some(review) = review_options(mut args) else { return 1 }
         let testing = args.len() >= 2 && args[0] == "test" && !is_help(args[1])
         let formatting = args.len() == 2 && args[0] == "fmt"
         let run = args.len() >= 2 && args[0] == "run"
         let running = run || (args.len() == 2 && args[0] == "vm")
         if !testing && !formatting && !running && task_request(args) {
-            return provide { std.sys.FsSys, Directory } { task_command(args)? }
+            return provide { std.sys.FsSys, Directory } { task_command(args, review)? }
         }
         let allowed: Vec<str> = []
         let path = if testing || running || formatting { args[1].clone() } else if args.len() == 1 {
@@ -103,10 +104,19 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 return run_tests(graph.program, graph.sources, allowed, coverage)?
             }
             let typed = graph.program.signatures.get_view("main") is .Some(entry) && !entry.params.is_empty()
-            let .Some(inputs) = system_inputs(args, typed) else { return 1 }
+            let .Some(inputs) = system_inputs(args, typed, review.mode is .Run) else { return 1 }
             if !inputs.args.is_empty() && is_help(inputs.args[0]) && graph.program.signatures.get_view("main") is .Some(f) {
                 show_help(command_help(graph, f, "run $path"), inputs.args.contains("--json"))?
                 return 0
+            }
+            if !(review.mode is .Run) {
+                let approved = inspect_main(graph, inputs, review) catch {
+                    Diagnostic { at, message } => { report_linked(graph.sources, Diagnostic { at, message }); return 1 },
+                    _ => ?,
+                }
+                if !approved { return 0 }
+                let .Some(actual) = system_inputs(args, typed, true) else { return 1 }
+                inputs = actual
             }
             run_main(graph.program, source.len(), inputs) catch {
                 e => {
