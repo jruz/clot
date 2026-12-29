@@ -212,6 +212,16 @@ fn main(path: String, --apply: Bool) {
   require(path_exists("tmp/hidden-command")? == false, "preview executed touch")
 }
 
+fn check_discovery() -> Result<String> {
+  let version = env("./bin/clot", "--version")
+  let identified = expect_prefix(version, "clot [0-9][0-9]*[.][0-9][0-9]*[.][0-9]")?
+  let help = env("./bin/clot", "--help")
+  let doc = require(help | contains "clot doc", help)?
+  let diff = require(help | contains "clot diff", help)?
+  let flac = env("./bin/clot", "run", "examples/flac-to-mp3.clot", "--help")
+  require(flac | contains "--file <String> [--execute]", flac)
+}
+
 fn check_task_preview() -> Result<String> {
   let task = exec(["env", "./bin/clot", "--dry-run", "coverage", "not-a-script"])
   let resolved = require(task | contains "Expected  EXEC  \"env\"", task)?
@@ -235,6 +245,7 @@ fn main() {
   let coverage = check_coverage(file)?
   let modules = check_modules(file)?
   let previews = check_previews(file)?
+  let discovery = check_discovery()?
   let tasks = check_task_preview()?
   exec(["rm", file])
 }

@@ -1,10 +1,5 @@
 extern ffmpeg
 
-type Options {
-  file: String
-  execute: Bool
-}
-
 type Entry {
   kind: String
   stem: String
@@ -89,9 +84,9 @@ fn plan(output: String, tracks: List<Track>, existing: List<String>, execute: Bo
   }
 }
 
-fn main() {
-  let options = cli(Options)?
-  let input = directory(options.file)?
+/// Preview FLAC to MP3 conversion for a directory or JSON manifest. Use --execute to run ffmpeg.
+fn main(--file: String, --execute: Bool) {
+  let input = directory(file)?
   let output = path_join(input.folder, "mp3")
   let tracks = input.entries
     | filter { entry => entry.kind == "file" }
@@ -100,6 +95,6 @@ fn main() {
   let sources = tracks | map { item => item.source } | join ""
   match sources {
     "" => ["flac-to-mp3: no FLAC files in ", input.folder] | join "" | fail,
-    _ => plan(output, tracks, input.existingOutputs, options.execute)?
+    _ => plan(output, tracks, input.existingOutputs, execute)?
   }
 }
