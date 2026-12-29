@@ -1,0 +1,117 @@
+namespace clot
+
+priv enum Tool { Format, FormatCheck, Check, Test(TestOptions) }
+priv struct TestOptions { allowed: Vec<str> = [], coverage: bool = false }
+
+priv fn read_source(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    let source = std.sys.Fs.read_text(path) catch {
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("$path: expected UTF-8")
+            return .None
+        },
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("$path: cannot read source")
+            return .None
+        },
+    }
+    .Some(source)
+}
+
+priv fn linked_source(path: str, source: str, coverage: bool) -> Option<Linker> needs { std.sys.Fs, std.sys.Stdio } {
+    let graph = Linker {}
+    graph.program.instrument = coverage
+    link(mut graph, module_path(path), source) catch {
+        e => {
+            report_linked(graph.sources, e)
+            return .None
+        },
+    }
+    .Some(graph)
+}
+
+priv fn test_options(args: Vec<str>) -> Option<TestOptions> needs { std.sys.Stdio } {
+    let options = TestOptions {}
+    let i: u64 = 2
+    while i < args.len() {
+        if args[i] == "--coverage" {
+            options.coverage = true
+            i += 1
+            continue
+        }
+        if args[i] != "--allow" || i + 1 == args.len() {
+            std.sys.Stdio.eprintln("expected --allow COMMAND or --coverage")
+            return .None
+        }
+        options.allowed.push(args[i+1].clone())
+        i += 2
+    }
+    .Some(options)
+}
+
+priv fn tool_command(root: str, tool: Tool) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { std.sys.IoError } {
+    let paths: Vec<str> = []
+    let status: u8 = 0
+    let info = std.sys.Fs.stat(root) catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("$root: cannot inspect path"); return 1 },
+    }
+    let recursive = info.kind is .Dir
+    if recursive {
+        if tool is .Format { std.sys.Stdio.eprintln("use clot fmt --check $root for a directory"); return 1 }
+        status = collect_sources(root, mut paths)
+        paths.sort()
+    } else { paths.push(root.clone()) }
+    let coverage = tool is .Test(config) && config.coverage
+    let ran = false
+    for path in paths {
+        let .Some(source) = read_source(path) else { status = 1; continue }
+        if tool is .Format || tool is .FormatCheck {
+            if format_file(path, source, tool)? != 0 { status = 1 }
+            continue
+        }
+        let .Some(graph) = linked_source(path, source, coverage) else { status = 1; continue }
+        let .Test(options) = tool else { continue }
+        if graph.program.cases.is_empty() {
+            if recursive { continue }
+            report(path, source, Diagnostic { at: source.len(), message: "no tests found" })
+            return 1
+        }
+        ran = true
+        if recursive { std.sys.Stdio.write_out("$path\n")? }
+        if run_tests(graph.program, graph.sources, options.allowed, options.coverage)? != 0 { status = 1 }
+    }
+    if tool is .Test(_) && !ran && status == 0 { std.sys.Stdio.eprintln("$root: no tests found"); return 1 }
+    status
+}
+
+priv fn collect_sources(dir: str, mut paths: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let entries = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("$dir: cannot list directory"); return 1 },
+    }
+    let status: u8 = 0
+    for entry in entries {
+        if entry.kind is .Dir && entry.name != ".git" {
+            if collect_sources(std.path.join(dir, entry.name), mut paths) != 0 { status = 1 }
+        } else if entry.kind is .File && entry.name.ends_with(".clot") {
+            paths.push(std.path.join(dir, entry.name))
+        }
+    }
+    status
+}
+
+priv fn format_file(path: str, source: str, tool: Tool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let formatted = format_source(source) catch {
+        e => {
+            report(path, source, e)
+            let hint = format_hint(e.message)
+            if !hint.is_empty() { std.sys.Stdio.eprintln("help: $hint") }
+            return 1
+        },
+    }
+    if tool is .Format {
+        std.sys.Stdio.write_out(formatted)?
+    } else if formatted != source {
+        std.sys.Stdio.eprintln("$path: needs formatting")
+        return 1
+    }
+    0
+}
