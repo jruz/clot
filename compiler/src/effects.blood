@@ -1,23 +1,29 @@
 namespace clot
 
-priv struct Command { id: Token, args: Vec<str> }
+priv struct Command { id: Token, args: Vec<str>, count: u64 = 0 }
 priv enum Response { Success { output: str }, Failure { message: str } }
 
 priv struct Effects {
     testing: bool,
+    timeout_ns: u64 = 0,
     system: SystemInputs = SystemInputs {},
     allowed: Vec<str> = [],
     mocks: Map<str, Response> = Map.new(),
 }
 
-priv fn execute(command: Command, effects: Effects) -> Response needs { std.sys.Process } fails { Diagnostic } {
+priv fn execute(command: Command, effects: Effects, mut stack: Vec<Value>) -> Response needs { std.sys.Process } fails { Diagnostic } {
+    let cmd = std.sys.command(command.id.text)
+    cmd.timeout_ns = effects.timeout_ns
+    cmd.args = command.args.clone()
+    let start = stack.len() - command.count
+    for i in start..stack.len() { cmd.args.push(as_text(stack[i], command.id.at)?) }
+    stack.truncate(start)
     if effects.mocks.lookup(command.id.text) is .Some(mock) { return mock }
     if effects.testing && !effects.allowed.contains(command.id.text) {
         fail problem(command.id, "unmocked command: ${command.id.text}; mock it or pass --allow ${command.id.text}")
     }
-    let cmd = std.sys.command(command.id.text)
-    cmd.args = command.args.clone()
     let output = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => { return .Failure("${command.id.text} timed out") },
         std.sys.IoError { .. } => { return .Failure("could not execute ${command.id.text}") },
     }
     process_response(command.id.text, output)

@@ -1,0 +1,46 @@
+namespace clot
+
+@derive(Copy)
+priv struct TaskOptions { jobs: u64, timeout_ns: u64, settled: bool }
+priv enum JobFailure { Invalid { diagnostic: Diagnostic }, Failed { value: Value } }
+
+priv fn task_limit(mut p: Parser, label: str, max: u64) -> u64 fails { Diagnostic } {
+    let t = peek(p)
+    let n = std.num.parse_u64(t.text) catch {
+        _ => { fail problem(t, "expected $label between 1 and $max") },
+    }
+    if n == 0 || n > max { fail problem(t, "expected $label between 1 and $max") }
+    p.index += 1
+    n
+}
+
+priv fn task_options(mut p: Parser, t: Token) -> Option<TaskOptions> fails { Diagnostic } {
+    if t.text == "map" || t.text == "filter" { return .None }
+    let jobs = task_limit(mut p, "job count", std.u64.MAX)?
+    expect(mut p, "timeout")?
+    let ms = task_limit(mut p, "timeout in milliseconds", std.i64.MAX.to_u64() / 1000000)?
+    .Some(TaskOptions { jobs, timeout_ns: ms * 1000000, settled: t.text == "par_map_settled" })
+}
+
+priv fn parallel_map(m: Module, closure: Closure, items: Vec<Value>, locals: Map<str, Value>, effects: Effects, depth: u64, options: TaskOptions) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } fails { Diagnostic, Raised } {
+    let context = effects.clone()
+    if context.timeout_ns == 0 || options.timeout_ns < context.timeout_ns { context.timeout_ns = options.timeout_ns }
+    let results = std.tasks.all_n<Value, JobFailure>(items.len(), options.jobs) { i =>
+        let bindings = locals.clone()
+        bindings.insert(closure.parameter.id.text.clone(), items[i].clone())
+        let result = evaluate(m, closure.body, move bindings, context, depth) catch {
+            Diagnostic { at, message } => { return .Err(.Invalid(Diagnostic { at, message: "job $i: $message" })) },
+        }
+        if result is .Err { at, message } {
+            let error = invalid("job $i: $message", at)
+            if options.settled { return .Ok(error) }
+            return .Err(.Failed(error))
+        }
+        .Ok(result)
+    }
+    match results {
+        .Ok(values) => .List(values),
+        .Err(.Invalid(diagnostic)) => { fail diagnostic },
+        .Err(.Failed(value)) => { fail Raised { value } },
+    }
+}

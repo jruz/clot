@@ -23,7 +23,7 @@ priv fn report(path: str, source: str, error: Diagnostic) needs { std.sys.Stdio 
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
         let testing = args.len() >= 2 && args[0] == "test"
         let formatting = args.len() == 2 && args[0] == "fmt"

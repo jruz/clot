@@ -44,7 +44,17 @@ priv fn field_type(m: Module, t: Token, owner: str) -> str fails { Diagnostic } 
     fail problem(t, "unknown field ${t.text} on $owner")
 }
 
-priv fn external(mut p: Parser, mut b: Block, t: Token) -> str fails { Diagnostic } {
+priv fn external(mut p: Parser, mut m: Module, mut b: Block, t: Token) -> str fails { Diagnostic } {
+    if accept(mut p, "(") {
+        let count: u64 = 0
+        while !accept(mut p, ")") {
+            if count > 0 { expect(mut p, ",")? }
+            expected_expression(mut p, mut m, mut b, "String")?
+            count += 1
+        }
+        b.fallible = true
+        return instruction(mut b, t, "String", .External(Command { id: t.clone(), args: [], count }))
+    }
     let args: Vec<str> = []
     while peek(p).text != "|" && peek(p).text != "}" {
         let arg = peek(p)
@@ -109,7 +119,7 @@ priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagn
         return instruction(mut b, t, v.owner, .Variant { tag: t.text.clone(), payload: v.payload.is_some() })
     }
     if m.signatures.lookup(t.text) is .Some(f) { return call_expr(mut p, mut m, mut b, f, t)? }
-    if m.externs.contains(t.text) { return external(mut p, mut b, t)? }
+    if m.externs.contains(t.text) { return external(mut p, mut m, mut b, t)? }
     if system_builtin(t.text) is .Some(op) { return system_expr(mut p, mut m, mut b, t, op)? }
     if peek(p).text == "(" { fail problem(t, "unknown function: ${t.text}") }
     fail problem(t, "unknown binding or undeclared command: ${t.text}")
@@ -122,7 +132,7 @@ priv fn stage(mut p: Parser, mut m: Module, mut b: Block, input: str) -> str fai
         require_type(t, input, f.params[0].ty.text)?
         return instruction(mut b, t, f.result, .Call(t.text.clone()))
     }
-    if t.text == "map" || t.text == "filter" { return transform(mut p, mut m, mut b, t, input)? }
+    if t.text == "map" || t.text == "filter" || t.text == "par_map" || t.text == "par_map_settled" { return transform(mut p, mut m, mut b, t, input)? }
     if t.text == "first" || t.text == "last" {
         let element = list_element(t, input)?
         return instruction(mut b, t, "Result<$element>", if t.text == "first" { .First } else { .Last })

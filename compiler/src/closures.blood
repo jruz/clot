@@ -1,9 +1,10 @@
 namespace clot
 
-priv struct Closure { parameter: Parameter, body: Block, filter: bool }
+priv struct Closure { parameter: Parameter, body: Block, filter: bool, tasks: Option<TaskOptions> }
 
 priv fn transform(mut p: Parser, mut m: Module, mut b: Block, t: Token, input: str) -> str fails { Diagnostic } {
     let element = list_element(t, input)?
+    let tasks = task_options(mut p, t)?
     expect(mut p, "{")?
     let id = name(mut p)?
     let ty = if accept(mut p, ":") { type_ref(mut p)? } else { Token { at: id.at, text: element.clone() } }
@@ -15,14 +16,25 @@ priv fn transform(mut p: Parser, mut m: Module, mut b: Block, t: Token, input: s
     expect(mut p, "}")?
     let filter = t.text == "filter"
     if filter { require_output(body, "Bool")? }
-    if body.fallible { b.fallible = true }
-    let closure = Closure { parameter: Parameter { id, ty }, body, filter }
+    if tasks is .Some(options) {
+        let returns_result = output.starts_with("Result<")
+        if options.settled {
+            if !returns_result { output = "Result<$output>" }
+        } else {
+            if returns_result { output = inner_type(output) }
+            if body.fallible || returns_result { b.fallible = true }
+        }
+    } else if body.fallible { b.fallible = true }
+    let closure = Closure { parameter: Parameter { id, ty }, body, filter, tasks }
     instruction(mut b, t, if filter { input.clone() } else { "List<$output>" }, .Transform(closure))
 }
 
-priv fn apply_transform(m: Module, closure: Closure, input: Value, locals: Map<str, Value>, effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { Diagnostic, Raised, NotFound } {
+priv fn apply_transform(m: Module, closure: Closure, input: Value, locals: Map<str, Value>, effects: Effects, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } fails { Diagnostic, Raised, NotFound } {
     let at = closure.parameter.id.at
     let .List(items) = input else { fail Diagnostic { at, message: "expected list" } }
+    if closure.tasks is .Some(options) {
+        return parallel_map(m, closure, items, locals, effects, depth, options)?
+    }
     let output: Vec<Value> = []
     let scope = locals.clone()
     for item in items {
