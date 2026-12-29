@@ -187,6 +187,7 @@ priv fn compile(source: str) -> Module fails { Diagnostic } {
 
 priv fn compile_tokens(mut p: Parser) -> Module fails { Diagnostic } {
     let m = Module {}
+    process_type(mut m)
     http_types(mut m)
     let tests: Vec<u64> = []
     let functions: Vec<Signature> = []

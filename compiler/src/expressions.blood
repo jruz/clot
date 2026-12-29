@@ -86,6 +86,13 @@ priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagn
     if t.text.starts_with("\"") {
         return instruction(mut b, t, "String", .Literal(literal(mut p)?))
     }
+    if !t.text.is_empty() && digit(t.text.byte(0)) {
+        let value = std.num.parse_u64(t.text) catch {
+            _ => { fail problem(t, "expected integer") },
+        }
+        p.index += 1
+        return instruction(mut b, t, "Int", .Int(value))
+    }
     if t.text == "{" {
         let owner = if m.records.contains(b.target) { b.target.clone() } else { "" }
         return record(mut p, mut m, mut b, t, owner)?
@@ -120,12 +127,19 @@ priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagn
     }
     if m.signatures.lookup(t.text) is .Some(f) { return call_expr(mut p, mut m, mut b, f, t)? }
     if m.externs.contains(t.text) { return external(mut p, mut m, mut b, t)? }
-    if t.text == "exec" {
+    if t.text == "exec" || t.text == "capture" || t.text == "capture_in" {
         expect(mut p, "(")?
         expected_expression(mut p, mut m, mut b, "List<String>")?
+        if t.text == "capture_in" {
+            expect(mut p, ",")?
+            expected_expression(mut p, mut m, mut b, "String")?
+            expect(mut p, ",")?
+            expected_expression(mut p, mut m, mut b, "String")?
+        }
         expect(mut p, ")")?
         b.fallible = true
-        return instruction(mut b, t, "String", .Argv)
+        if t.text == "exec" { return instruction(mut b, t, "String", .Argv(.Exec)) }
+        return instruction(mut b, t, "ProcessOutput", .Argv(if t.text == "capture_in" { .CaptureIn } else { .Capture }))
     }
     if http_builtin(t.text) is .Some(method) { return http_expr(mut p, mut m, mut b, t, method)? }
     if system_builtin(t.text) is .Some(op) { return system_expr(mut p, mut m, mut b, t, op)? }
@@ -203,28 +217,27 @@ priv fn binding(mut p: Parser, mut m: Module, mut b: Block) fails { Diagnostic }
     let _ = instruction(mut b, id, "()", .Bind(id.text.clone()))
 }
 
-priv fn mock_output(mut p: Parser) -> Response fails { Diagnostic } {
-    if accept(mut p, "=>") { return .Success(literal(mut p)?) }
+priv fn mock_output(mut p: Parser) -> std.sys.Output fails { Diagnostic } {
+    if accept(mut p, "=>") { return std.sys.Output { status: .Code(0), stdout: literal(mut p)?, stderr: "" } }
     sequence(mut p, ["{", "status", ":"])?
     let t = peek(p)
     let status = std.num.parse_u64(t.text) catch {
         _ => { fail problem(t, "expected exit status") },
     }
     p.index += 1
-    let message = "exit status $status"
-    let output = ""
+    if status > 255 { fail problem(t, "expected exit status from 0 to 255") }
+    let stderr = ""
+    let stdout = ""
     while !accept(mut p, "}") {
         if accept(mut p, "stderr") {
             expect(mut p, ":")?
-            message.push(": ")
-            message.push(literal(mut p)?)
+            stderr = literal(mut p)?
         } else {
             sequence(mut p, ["stdout", ":"])?
-            output = literal(mut p)?
+            stdout = literal(mut p)?
         }
     }
-    if status == 0 { return .Success(output) }
-    .Failure(message)
+    std.sys.Output { status: .Code(status.to_u8()), stdout, stderr }
 }
 
 priv fn test_case(mut p: Parser, mut m: Module) -> Case fails { Diagnostic } {
@@ -232,7 +245,7 @@ priv fn test_case(mut p: Parser, mut m: Module) -> Case fails { Diagnostic } {
     expect(mut p, "{")?
     let block = Block {}
     let http: Map<str, HttpReply> = Map.new()
-    let mocks: Map<str, Response> = Map.new()
+    let mocks: Map<str, std.sys.Output> = Map.new()
     while !accept(mut p, "}") {
         if accept(mut p, "mock") {
             let id = name(mut p)?
