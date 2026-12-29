@@ -13,9 +13,9 @@ def main [
         exit 1
     }
 
-    ^just compiler-build
+    ^just compiler-static
     mkdir $DIST_DIR
-    ^install --mode=755 bin/clot $ARTIFACT
+    ^install --mode=755 bin/clot-musl $ARTIFACT
     let manifest = (release-manifest $version)
     print $"Runtime libraries: ($manifest.platforms | get $SYSTEM | get runtimeLibraries | to json --raw)"
     ($manifest

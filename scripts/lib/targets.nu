@@ -9,22 +9,22 @@ export def valid-version [version: string]: nothing -> bool {
     $version =~ '^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$'
 }
 
-def runtime-libraries []: nothing -> list<string> {
+def require-static []: nothing -> nothing {
     let headers = (^sandbox sh -c 'objdump --private-headers "$1"' sh $ARTIFACT)
-    ($headers
-        | lines
-        | parse --regex '^\s*NEEDED\s+(?<library>\S+)'
-        | each {|entry| $entry.library })
+    if $headers !~ 'file format elf64-x86-64' or $headers =~ '(?m)^\s*(INTERP|NEEDED)\s' {
+        error make {msg: 'Release requires a static x86-64 Linux executable'}
+    }
 }
 
 export def release-manifest [version: string]: nothing -> record {
+    require-static
     let hash = (open --raw $ARTIFACT
         | hash sha256 --binary
         | encode base64)
     let platform = {
         asset: $ASSET
         hash: $"sha256-($hash)"
-        runtimeLibraries: (runtime-libraries)
+        runtimeLibraries: []
     }
     {version: $version, platforms: {$SYSTEM: $platform}}
 }

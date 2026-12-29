@@ -1,3 +1,14 @@
+FROM alpine:3.23 AS musl
+RUN apk add --no-cache gcc musl-dev curl-dev curl-static openssl-libs-static zlib-static brotli-static zstd-static nghttp2-static libidn2-static libunistring-static libpsl-static
+RUN mkdir -p /sysroot/usr/lib && cp /usr/lib/*.a /usr/lib/*.o /sysroot/usr/lib/
+WORKDIR /sysroot/usr/lib
+RUN for lib in libpsl libbrotlidec libbrotlicommon; do \
+        gcc -r -nostdlib -flinker-output=nolto-rel -Wl,--whole-archive "$lib.a" -o "$lib.o" && \
+        rm "$lib.a" && ar rcs "$lib.a" "$lib.o" || exit 1; \
+    done
+RUN mv libcurl.a libcurl-static.a && \
+    printf 'GROUP ( libcurl-static.a %s )\n' "$(pkg-config --static --libs-only-l libcurl | sed 's/-lcurl //')" > libcurl.a
+
 FROM rust:1.94-trixie
 RUN apt-get update && apt-get install -y --no-install-recommends clang hyperfine ocaml time && rm -rf /var/lib/apt/lists/*
 ADD --checksum=sha256:48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6 https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz /tmp/blood.tar.gz
@@ -5,3 +16,6 @@ RUN mkdir /opt/blood && tar -xzf /tmp/blood.tar.gz -C /opt/blood && rm /tmp/bloo
 ENV PATH="/opt/blood:$PATH"
 RUN rustup component add rustfmt clippy
 RUN apt-get update && apt-get install -y --no-install-recommends tcc && rm -rf /var/lib/apt/lists/*
+COPY --from=musl /usr/include/ /opt/musl/usr/include/
+COPY --from=musl /sysroot/usr/lib/ /opt/musl/usr/lib/
+ENV BLOOD_MUSL_SYSROOT=/opt/musl

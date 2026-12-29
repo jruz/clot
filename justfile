@@ -17,6 +17,11 @@ compiler-build:
     just setup
     sandbox --workdir /app/compiler -- blood build --release -o ../bin/clot
 
+compiler-static:
+    just setup
+    sandbox --workdir /app/compiler -- blood build --release \
+        --target x86_64-unknown-linux-musl -o ../bin/clot-musl
+
 [positional-arguments]
 package version:
     nu scripts/build.nu "$1"
