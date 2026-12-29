@@ -1,0 +1,87 @@
+namespace clot
+
+@derive(Copy)
+priv enum DefinitionQuery { Inspect, Callers, Dependencies, Impact, Context }
+
+priv fn definition_query(command: str) -> Option<DefinitionQuery> {
+    match command {
+        "inspect" => .Some(.Inspect),
+        "callers" => .Some(.Callers),
+        "dependencies" => .Some(.Dependencies),
+        "impact" => .Some(.Impact),
+        "context" => .Some(.Context),
+        _ => .None,
+    }
+}
+
+priv fn transitive_callers(graph: DefinitionGraph, root: u64) -> Vec<str> {
+    let pending: Map<str, u64> = Map.new()
+    for i in 0..graph.definitions.len() {
+        if i != root { pending.insert(graph.definitions[i].id.clone(), i) }
+    }
+    let work: Vec<u64> = [root]
+    let impact: Vec<str> = []
+    loop {
+        let i = work.pop() ?? break
+        for caller in graph.definitions[i].callers {
+            if pending.remove(caller) is .Some(next) {
+                work.push(next)
+                impact.push(caller.clone())
+            }
+        }
+    }
+    impact.sort()
+    impact
+}
+
+@derive(std.Json)
+priv struct DefinitionContext { definition: Definition, source: str, truncated: bool }
+
+priv fn bounded_context(move def: Definition, sources: Vec<SourceFile>) -> Option<DefinitionContext> {
+    let limit: u64 = 32
+    let clipped = def.calls.len() > limit || def.callers.len() > limit || def.dependencies.len() > limit || def.unknown.len() > limit
+    def.calls.truncate(limit)
+    def.callers.truncate(limit)
+    def.dependencies.truncate(limit)
+    def.unknown.truncate(limit)
+    for file in sources {
+        if file.path != def.path { continue }
+        let end = file.source.floor_char_boundary(std.num.min(def.end, def.start + 4096))
+        let source = file.source[def.start..end].clone()
+        let truncated = clipped || end < def.end
+        return .Some(DefinitionContext { definition: def, source, truncated })
+    }
+    .None
+}
+
+priv fn query_command(args: Vec<str>, query: DefinitionQuery) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.len() != 4 || args[3] != "--json" {
+        std.sys.Stdio.eprintln("usage: clot ${args[0]} FILE PATH::NAME --json")
+        return 1
+    }
+    let .Some(source) = read_source(args[1]) else { return 1 }
+    let .Some(linked) = linked_source(args[1], source, false) else { return 1 }
+    let graph = definition_graph(linked)
+    let id = if args[2].contains("::") { args[2].clone() } else { "${linked.sources[0].path}::${args[2]}" }
+    for i in 0..graph.definitions.len() {
+        let def = graph.definitions[i]
+        if def.id != id { continue }
+        let output = match query {
+            .Inspect => std.json.encode(def),
+            .Callers => std.json.encode(def.callers),
+            .Dependencies => std.json.encode(def.dependencies),
+            .Impact => std.json.encode(transitive_callers(graph, i)),
+            .Context => {
+                let .Some(context) = bounded_context(def.clone(), linked.sources) else {
+                    std.sys.Stdio.eprintln("missing source for $id")
+                    return 1
+                }
+                std.json.encode(context)
+            },
+        }
+        std.sys.Stdio.write_out("$output\n")?
+        return 0
+    }
+    std.sys.Stdio.eprintln("unknown definition: $id; use clot graph ${args[1]} --json to list definitions")
+    1
+}
