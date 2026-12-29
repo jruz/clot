@@ -1,18 +1,12 @@
-mod worktrees '.just/worktrees.just'
+import '.just/bench.just'
+import '.just/release.just'
 
-benchmark-prepare:
-    just clot-run scripts/programs.clot
+mod worktrees '.just/worktrees.just'
 
 [positional-arguments]
 clot-run file *args:
     just compiler-build
     sandbox ./bin/clot run "$@"
-
-compiler-compare:
-    nu scripts/compare.nu
-
-execution-compare:
-    nu scripts/compare-execution.nu
 
 setup:
     mkdir -p bin tmp
@@ -30,27 +24,11 @@ ci-check:
     just check
     just package 0.0.0
 
-[positional-arguments]
-package version:
-    nu scripts/build.nu "$1"
-
-[positional-arguments]
-release +ARGS:
-    nu scripts/release.nu "$@"
-
-execution-bench:
-    just compiler-build
-    nu scripts/execution.nu
-
 fix:
     sandbox --workdir /app/compiler -- blood lint --fix
     just just-fmt-fix
 
-nushell-lint:
-    nu -c 'for f in (glob scripts/**/*.nu) { nu-check --debug $f }'
-
 check:
-    just nushell-lint
     just just-fmt-check
     sandbox --workdir /app/compiler -- blood check
     sandbox --workdir /app/compiler -- blood lint
@@ -61,7 +39,7 @@ blood-test:
 test:
     just compiler-build
     just blood-test
-    nu scripts/test.nu
+    sandbox ./bin/clot run scripts/test.clot
 
 just-fmt-check:
     just \
