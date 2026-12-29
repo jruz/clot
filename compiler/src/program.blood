@@ -6,6 +6,7 @@ priv struct Signature { id: Token, params: Vec<Parameter>, output: Option<Token>
 priv struct Module {
     externs: Vec<str> = [],
     types: Vec<str> = ["String"],
+    newtypes: Map<str, Validation> = Map.new(),
     records: Map<str, Map<str, Token>> = Map.new(),
     variants: Map<str, Variant> = Map.new(),
     signatures: Map<str, Signature> = Map.new(),
@@ -18,7 +19,7 @@ priv enum Op {
     Literal { text: str }, Load { id: str }, Bind { id: str }, Field { id: str },
     Variant { tag: str, payload: bool }, Record { fields: Vec<str> },
     Call { id: str }, Match { arms: Vec<Branch> }, Unwrap,
-    External { command: Command }, Decode { schema: str },
+    External { command: Command }, Decode { schema: str }, Encode,
     System { builtin: SystemOp },
     Read, Print, ParseIp, Lines, Words, First, Last, Equal, IsErr,
 }

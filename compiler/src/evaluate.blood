@@ -94,7 +94,11 @@ priv fn eval_ops(m: Module, b: Block, move locals: Map<str, Value>, effects: Eff
             },
             .Decode(schema) => {
                 let input = stack.pop()?
-                stack.push(decode_record(as_text(input, at)?, m.records.get(schema)?, at))
+                stack.push(decode_json(m, as_text(input, at)?, schema, at))
+            },
+            .Encode => {
+                let value = stack.pop()?
+                stack.push(.Text(json_value(value, at)?.encode()))
             },
             .Lines => {
                 let input = stack.pop()?

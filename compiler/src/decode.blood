@@ -1,27 +1,68 @@
 namespace clot
 
-priv fn decode_record(output: str, schema: Map<str, Token>, at: u64) -> Value {
-    let bytes = std.bytes.of_str(output)
-    let root = std.json.Cursor.new(bytes)
-    let record: Map<str, Value> = Map.new()
-    let document = root.next_doc() catch {
+priv fn json_schema(m: Module, t: Token, ty: str, mut seen: Set<str>) fails { Diagnostic } {
+    if ty == "String" || m.newtypes.contains(ty) { return }
+    if ty.starts_with("List<") || ty.starts_with("Option<") {
+        return json_schema(m, t, inner_type(ty), mut seen)?
+    }
+    if !seen.insert(ty.clone()) { return }
+    let .Some(fields) = m.records.get_view(ty) else { fail problem(t, "unsupported JSON type: $ty") }
+    for key in fields.keys_view() {
+        if fields.get_view(key) is .Some(field) { json_schema(m, field, field.text, mut seen)? }
+    }
+}
+
+priv fn decode_json(m: Module, output: str, ty: str, at: u64) -> Value {
+    let root = std.json.Value.parse(output) catch {
         std.json.Bad { .. } => { return invalid("invalid JSON", at) },
     }
-    let .Some(object) = document else { return invalid("missing JSON object", at) }
-    if !root.at_end() { return invalid("unexpected trailing JSON", at) }
-    for key in schema.keys_view() {
-        let field = object.field(key) catch {
-            std.json.Bad { .. } => { return invalid("missing JSON field: $key", at) },
+    decode_value(m, root, ty, ty, at)
+}
+
+priv fn absent() -> Value {
+    .Variant { tag: "None", payload: [] }
+}
+
+priv fn decode_value(m: Module, node: std.json.Value, ty: str, path: str, at: u64) -> Value {
+    if ty.starts_with("Option<") {
+        if node.is_null() { return absent() }
+        let value = decode_value(m, node, inner_type(ty), path, at)
+        if value is .Err { .. } { return value }
+        return .Variant { tag: "Some", payload: [value] }
+    }
+    if ty.starts_with("List<") {
+        if !node.is_array() { return invalid("expected array at $path", at) }
+        let items: Vec<Value> = []
+        let element = inner_type(ty)
+        for i in 0..node.len() {
+            let .Some(child) = node.at_view(i) else { return invalid("missing item at $path[$i]", at) }
+            let value = decode_value(m, child, element, "$path[$i]", at)
+            if value is .Err { .. } { return value }
+            items.push(value)
         }
-        let text = field.as_str() catch {
-            std.json.Bad { .. } => { return invalid("expected string at $key", at) },
-        }
-        if schema.get_view(key) is .Some(ty) {
-            if ty.text == "IpAddress" {
-                if !valid_ip(text) { return invalid("invalid IPv4 address at $key", at) }
-            } else if ty.text != "String" { return invalid("unsupported JSON field type: ${ty.text}", at) }
-        }
-        record.insert(key.clone(), .Text(text))
+        return .List(items)
+    }
+    if m.records.get_view(ty) is .Some(fields) { return decode_record(m, node, fields, path, at) }
+    let .Some(text) = node.as_str() else { return invalid("expected string at $path", at) }
+    if m.newtypes.get_view(ty) is .Some(.IPv4) && !valid_ip(text) {
+        return invalid("invalid IPv4 address at $path", at)
+    }
+    .Text(text)
+}
+
+priv fn decode_record(m: Module, node: std.json.Value, fields: Map<str, Token>, path: str, at: u64) -> Value {
+    if !node.is_object() { return invalid("expected object at $path", at) }
+    let record: Map<str, Value> = Map.new()
+    for key in fields.keys_view() {
+        let field = "$path.$key"
+        let .Some(ty) = fields.get_view(key) else { return invalid("unknown field: $field", at) }
+        let value = if node.get_first_view(key) is .Some(child) {
+            decode_value(m, child, ty.text, field, at)
+        } else if ty.text.starts_with("Option<") {
+            absent()
+        } else { return invalid("missing JSON field: $field", at) }
+        if value is .Err { .. } { return value }
+        record.insert(key.clone(), value)
     }
     .Record(record)
 }
@@ -31,7 +72,10 @@ test "Location requires all fields and canonical addresses" {
     for key in ["ip", "city", "country"] {
         schema.insert(key.clone(), Token { at: 0, text: if key == "ip" { "IpAddress" } else { "String" } })
     }
-    assert decode_record(r#"{"ip":"1.2.3.4","country":"DE"}"#, schema, 0) is .Err { .. }
-    assert decode_record(r#"{"ip":"00.2.3.4","city":"Berlin","country":"DE"}"#, schema, 0) is .Err { .. }
-    assert decode_record(r#"{"ip":"1.2.3.4","city":42,"country":"DE"}"#, schema, 0) is .Err { .. }
+    let m = Module {}
+    m.records.insert("Location", schema)
+    m.newtypes.insert("IpAddress", .IPv4)
+    assert decode_json(m, r#"{"ip":"1.2.3.4","country":"DE"}"#, "Location", 0) is .Err { .. }
+    assert decode_json(m, r#"{"ip":"00.2.3.4","city":"Berlin","country":"DE"}"#, "Location", 0) is .Err { .. }
+    assert decode_json(m, r#"{"ip":"1.2.3.4","city":42,"country":"DE"}"#, "Location", 0) is .Err { .. }
 }

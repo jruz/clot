@@ -1,0 +1,25 @@
+namespace clot
+
+priv fn json_value(value: Value, at: u64) -> std.json.Value fails { Diagnostic } {
+    match value {
+        .Text(text) => .Str(text.clone()),
+        .List(items) => {
+            let values: Vec<std.json.Value> = []
+            for item in items { values.push(json_value(item, at)?) }
+            .List(values.items)
+        },
+        .Record(fields) => {
+            let keys: Vec<str> = []
+            let values: Vec<std.json.Value> = []
+            for key in fields.keys_view() {
+                let .Some(field) = fields.get_view(key) else { fail Diagnostic { at, message: "missing field $key" } }
+                keys.push(key.clone())
+                values.push(json_value(field, at)?)
+            }
+            .Object { keys: keys.items, values: values.items }
+        },
+        .Variant { tag, payload } if tag == "Some" && payload.len() == 1 => json_value(payload[0], at)?,
+        .Variant { tag, .. } if tag == "None" => .Null,
+        _ => { fail Diagnostic { at, message: "expected a JSON value" } },
+    }
+}

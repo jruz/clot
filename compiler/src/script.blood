@@ -29,7 +29,27 @@ priv fn declared(m: Module, t: Token) fails { Diagnostic } {
     if !m.externs.contains(t.text) { fail problem(t, "undeclared command: ${t.text}") }
 }
 
+@derive(Copy)
+priv enum Validation { Plain, IPv4 }
+
+priv fn type_ref(mut p: Parser) -> Token fails { Diagnostic } {
+    let t = name(mut p)?
+    if t.text != "List" && t.text != "Option" { return t }
+    expect(mut p, "<")?
+    let inner = type_ref(mut p)?
+    expect(mut p, ">")?
+    Token { at: t.at, text: "${t.text}<${inner.text}>" }
+}
+
+priv fn inner_type(ty: str) -> str {
+    let start: u64 = if ty.starts_with("List<") { 5 } else { 7 }
+    ty[start..ty.len()-1].clone()
+}
+
 priv fn known_type(m: Module, t: Token, ty: str) fails { Diagnostic } {
+    if ty.starts_with("List<") || ty.starts_with("Option<") {
+        return known_type(m, t, inner_type(ty))?
+    }
     if !m.types.contains(ty) { fail problem(t, "undeclared type: $ty") }
 }
 
@@ -40,7 +60,7 @@ priv fn fields(mut p: Parser) -> Map<str, Token> fails { Diagnostic } {
         let id = name(mut p)?
         if schema.contains(id.text) { fail problem(id, "duplicate field") }
         expect(mut p, ":")?
-        schema.insert(id.text.clone(), name(mut p)?)
+        schema.insert(id.text.clone(), type_ref(mut p)?)
         let _ = accept(mut p, ",")
     }
     schema
@@ -55,9 +75,19 @@ priv fn declaration(mut p: Parser, mut m: Module) fails { Diagnostic } {
     }
     let kind = name(mut p)?
     let id = peek(p)
+    if id.text == "List" || id.text == "Option" || id.text == "Result" { fail problem(id, "reserved type name") }
     if m.types.contains(id.text) { fail problem(id, "duplicate type") }
     if kind.text == "newtype" {
-        newtype_ip(mut p)?
+        let _ = name(mut p)?
+        sequence(mut p, ["(", "String", ")"])?
+        let validation: Validation = if accept(mut p, "where") {
+            expect(mut p, "valid_ip")?
+            .IPv4
+        } else {
+            if id.text == "IpAddress" { fail problem(id, "IpAddress requires where valid_ip") }
+            .Plain
+        }
+        m.newtypes.insert(id.text.clone(), validation)
     } else {
         let _ = name(mut p)?
         if kind.text == "type" {
@@ -69,7 +99,7 @@ priv fn declaration(mut p: Parser, mut m: Module) fails { Diagnostic } {
                 if m.variants.contains(tag.text) { fail problem(tag, "duplicate variant") }
                 let payload: Option<Token> = .None
                 if accept(mut p, "(") {
-                    payload = .Some(name(mut p)?)
+                    payload = .Some(type_ref(mut p)?)
                     expect(mut p, ")")?
                 }
                 m.variants.insert(tag.text.clone(), Variant { owner: id.text.clone(), payload })
@@ -104,7 +134,7 @@ priv fn signature(mut p: Parser) -> Signature fails { Diagnostic } {
         let arg = name(mut p)?
         if !seen.insert(arg.text.clone()) { fail problem(arg, "duplicate parameter") }
         expect(mut p, ":")?
-        params.push(Parameter { id: arg, ty: name(mut p)? })
+        params.push(Parameter { id: arg, ty: type_ref(mut p)? })
         if !accept(mut p, ",") {
             expect(mut p, ")")?
             break
@@ -116,7 +146,7 @@ priv fn signature(mut p: Parser) -> Signature fails { Diagnostic } {
     if accept(mut p, "->") {
         let fallible = accept(mut p, "Result")
         if fallible { expect(mut p, "<")? }
-        let ty = name(mut p)?
+        let ty = type_ref(mut p)?
         result = if fallible { "Result<${ty.text}>" } else { ty.text.clone() }
         output = .Some(ty)
         if fallible { expect(mut p, ">")? }

@@ -75,18 +75,17 @@ priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagn
         sequence(mut p, ["(", ")"])?
         return instruction(mut b, t, "String", .Read)
     }
-    if t.text == "IpAddress" {
-        known_type(m, t, t.text)?
-        if accept(mut p, ".") {
+    if m.newtypes.get_view(t.text) is .Some(validation) {
+        if validation is .IPv4 && accept(mut p, ".") {
             sequence(mut p, ["parse", "("])?
             require_type(t, expression(mut p, mut m, mut b)?, "String")?
             expect(mut p, ")")?
-            return instruction(mut b, t, "Result<IpAddress>", .ParseIp)
+            return instruction(mut b, t, "Result<${t.text}>", .ParseIp)
         }
         expect(mut p, "(")?
-        let ip = address(mut p)?
+        let text = if validation is .IPv4 { address(mut p)? } else { literal(mut p)? }
         expect(mut p, ")")?
-        return instruction(mut b, t, "IpAddress", .Literal(ip))
+        return instruction(mut b, t, t.text, .Literal(text))
     }
     if b.locals.lookup(t.text) is .Some(ty) { return instruction(mut b, t, ty, .Load(t.text.clone())) }
     if m.records.contains(t.text) { return record(mut p, mut m, mut b, t, t.text)? }
@@ -116,18 +115,25 @@ priv fn stage(mut p: Parser, m: Module, mut b: Block, input: str) -> str fails {
         require_type(t, input, "List<String>")?
         return instruction(mut b, t, "Result<String>", if t.text == "first" { .First } else { .Last })
     }
+    if t.text == "to" {
+        expect(mut p, "json")?
+        let seen: Set<str> = Set.new()
+        json_schema(m, t, input, mut seen)?
+        return instruction(mut b, t, "String", .Encode)
+    }
     require_type(t, input, "String")?
     if t.text == "lines" { return instruction(mut b, t, "List<String>", .Lines) }
     if t.text == "words" { return instruction(mut b, t, "List<String>", .Words) }
     if t.text == "print" { return instruction(mut b, t, "()", .Print) }
-    if t.text == "IpAddress" {
-        known_type(m, t, t.text)?
+    if m.newtypes.get_view(t.text) is .Some(.IPv4) {
         sequence(mut p, [".", "parse"])?
-        return instruction(mut b, t, "Result<IpAddress>", .ParseIp)
+        return instruction(mut b, t, "Result<${t.text}>", .ParseIp)
     }
     if t.text == "from" {
         expect(mut p, "json")?
-        if !m.records.contains(b.target) { fail problem(t, "from json needs a declared record result") }
+        if b.target.is_empty() { fail problem(t, "from json needs a declared result type") }
+        let seen: Set<str> = Set.new()
+        json_schema(m, t, b.target, mut seen)?
         let schema = b.target.clone()
         return instruction(mut b, t, "Result<$schema>", .Decode(schema))
     }
