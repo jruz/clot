@@ -52,12 +52,15 @@ Both `clot args.clot --short -b` and `clot run args.clot -- --short -b` print `-
 ```sh
 clot fmt --check src
 clot check src
+clot check --changed src --json
 clot check tasks.clot --json
 clot explain E007
 clot test src --coverage
 ```
 
 Each command accepts a file or walks a directory recursively for `.clot` files, skipping `.git`. Formatting checks report paths without rewriting files. `check` validates scripts without running them. With `--json`, `check` writes a versioned `diagnostics` array to stdout and still exits nonzero on errors. Use the reported `path` and `range` when available (zero-based UTF-8 bytes, one-based lines and columns, exclusive end). Pass the `code` to `clot explain` for guidance.
+
+`check --changed [PATH]` checks the current directory when PATH is omitted. It shares successful body checks under `XDG_CACHE_HOME` (otherwise `~/.cache`) but compares each root with its last successful incremental check in this working directory. `--json` adds `changes` with `affected`, `removed`, `reaching_tests` and a `reused` body count. Body edits affect their recursive group; changed interfaces and effects also affect callers. Reaching tests are listed, not run. Add `--strict` to require implementations; omit `--changed` for a clean check.
 
 Directory tests skip files without tests but fail if the entire tree has none. Omit the path to invoke a project task named `check` or `test`.
 

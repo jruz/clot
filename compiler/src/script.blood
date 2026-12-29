@@ -221,15 +221,15 @@ priv fn compile_tokens(mut p: Parser, coverage: bool) -> Module fails { Diagnost
     process_type(mut m)
     http_types(mut m)
     m.instrument = coverage
-    compile_file(mut p, mut m)?
+    provide { std.sys.MemFs } { compile_file(mut p, mut m)? }
     m
 }
 
-priv fn compile_file(mut p: Parser, mut m: Module) fails { Diagnostic } {
+priv fn compile_file(mut p: Parser, mut m: Module) needs { std.sys.Fs } fails { Diagnostic } {
     compile_definitions(mut p, mut m, Map.new(), false)?
 }
 
-priv fn compile_definitions(mut p: Parser, mut m: Module, contracts: Map<str, Signature>, allow_missing: bool) fails { Diagnostic } {
+priv fn compile_definitions(mut p: Parser, mut m: Module, contracts: Map<str, Signature>, allow_missing: bool) needs { std.sys.Fs } fails { Diagnostic } {
     let tests: Vec<u64> = []
     let functions: Vec<Signature> = []
     while !peek(p).text.is_empty() {
@@ -253,7 +253,13 @@ priv fn compile_definitions(mut p: Parser, mut m: Module, contracts: Map<str, Si
             tests.push(p.index)
             let _ = literal(mut p)?
             let _ = skip_body(mut p)?
-        } else { declaration(mut p, mut m)? }
+        } else {
+            let start = p.index
+            declaration(mut p, mut m)?
+            if m.cache.is_some() {
+                for i in start..p.index { m.declarations.push(p.tokens[i].text.clone()) }
+            }
+        }
     }
     for key in m.records.keys_view() {
         if m.records.get_view(key) is .Some(schema) {
@@ -274,12 +280,22 @@ priv fn compile_definitions(mut p: Parser, mut m: Module, contracts: Map<str, Si
         if !allow_missing { fail problem(f.id, "missing implementation for ${source_name(key)}") }
         m.signatures.insert(key.clone(), f.to_owned())
     }
-    for f in functions { routine(mut p, mut m, f.clone())? }
+    if m.cache is .Some(cache) {
+        let context = fingerprint_hash([cache.scope.clone(), std.json.encode(m.declarations), std.json.encode(m.externs)])
+        for f in functions { check_routine(mut p, mut m, f, cache.dir, context)? }
+    } else {
+        for f in functions { routine(mut p, mut m, f.clone())? }
+    }
     if tests.is_empty() { return }
     m.instrument = false
     for start in tests {
         p.index = start
         let item = test_case(mut p, mut m)?
+        if m.cache.is_some() {
+            let tokens: Vec<str> = []
+            for i in start..p.index { tokens.push(p.tokens[i].text.clone()) }
+            item.identity = fingerprint_hash(tokens)
+        }
         m.cases.push(item)
     }
 }

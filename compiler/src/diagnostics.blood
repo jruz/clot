@@ -7,7 +7,7 @@ priv struct DiagnosticRange { start: DiagnosticPosition, end: DiagnosticPosition
 @derive(std.Json)
 priv struct CheckError { code: str, path: str, range: Option<DiagnosticRange>, message: str, help: str }
 @derive(std.Json)
-priv struct CheckReport { version: u64 = 1, diagnostics: Vec<CheckError> = [] }
+priv struct CheckReport { version: u64 = 1, diagnostics: Vec<CheckError> = [], @std.Json(omit_empty) changes: Vec<Changes> = [] }
 priv struct DiagnosticOutput { json: bool = false, batch: CheckReport = CheckReport {} }
 
 @derive(Copy)

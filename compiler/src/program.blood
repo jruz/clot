@@ -4,6 +4,10 @@ priv struct Variant { owner: str, payload: Option<Token> }
 priv struct Parameter { id: Token, ty: Token, flag: str = "", short: str = "", rest: bool = false }
 priv struct Signature { id: Token, params: Vec<Parameter>, output: Option<Token>, result: str, capabilities: Option<Vec<str>>, start: u64, declaration: u64, end: u64 }
 priv struct Module {
+    cache_write_failed: bool = false,
+    declarations: Vec<str> = [],
+    cache: Option<VerdictCache> = .None,
+    reused: Map<str, BodySummary> = Map.new(),
     imports: Map<str, Map<str, str>> = Map.new(),
     instrument: bool = false,
     points: Vec<CoveragePoint> = [],
@@ -18,7 +22,7 @@ priv struct Module {
     routines: Map<str, Block> = Map.new(),
     cases: Vec<Case> = [],
 }
-priv struct Case { overrides: Substitutions = Substitutions {}, title: str, mocks: Map<str, std.sys.Output>, http: Map<str, HttpReply>, block: Block }
+priv struct Case { identity: str = "", overrides: Substitutions = Substitutions {}, title: str, mocks: Map<str, std.sys.Output>, http: Map<str, HttpReply>, block: Block }
 
 priv enum Op {
     Probe { index: u64 },

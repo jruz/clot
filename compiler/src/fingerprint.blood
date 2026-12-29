@@ -100,12 +100,10 @@ priv fn body_identity(file: SourceFile, def: Definition) -> str fails { Diagnost
     encode_parts([std.json.encode(body), std.json.encode(calls)])
 }
 
-priv fn fingerprints(graph: Linker, target: str) -> Fingerprints fails { Diagnostic, NotFound } {
-    let refs = function_refs(graph)
+priv fn fingerprints(graph: Linker, target: str, refs: Map<str, FunctionRef>, definitions: DefinitionGraph) -> Fingerprints fails { Diagnostic, NotFound } {
     let keys: Map<str, str> = Map.new()
     for key in refs.keys_view() { keys.insert(refs.get(key)?.id.clone(), key.clone()) }
     if keys.len() != graph.program.signatures.len() { fail NotFound {} }
-    let definitions = indexed_graph(graph, refs)
     let index = dependency_index(definitions.definitions)
     let result = Fingerprints { compiler: COMPILER_VERSION, target: target.clone() }
     let effects = infer_capabilities(definitions)?
@@ -121,7 +119,7 @@ priv fn fingerprints(graph: Linker, target: str) -> Fingerprints fails { Diagnos
             let signature = signature_identity(graph, graph.program.signatures.get(key)?)?
             let inputs = encode_parts([COMPILER_VERSION, target.clone(), id.clone()])
             let interface = fingerprint_hash([inputs.clone(), signature, std.json.encode(summary.declared), std.json.encode(summary.inferred)])
-            let implementation = if graph.program.routines.contains(key) {
+            let implementation = if graph.program.routines.contains(key) || graph.program.reused.contains(key) {
                 fingerprint_hash([inputs.clone(), body_identity(file, def)?])
             } else { fingerprint_hash([inputs.clone(), "missing body"]) }
             interfaces.push(interface.clone())
@@ -139,6 +137,12 @@ priv fn fingerprints(graph: Linker, target: str) -> Fingerprints fails { Diagnos
     result
 }
 
+priv fn fingerprint_target() -> Option<str> {
+    let .Some(cpu) = std.os.host_arch_raw() else { return .None }
+    let arch = match cpu { .X86_64 => "x86_64", .Aarch64 => "aarch64" }
+    .Some("$arch-${std.os.target()}")
+}
+
 priv fn fingerprint_command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if args.len() != 3 || args[2] != "--json" {
         std.sys.Stdio.eprintln("usage: clot fingerprint FILE --json")
@@ -146,9 +150,9 @@ priv fn fingerprint_command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.St
     }
     let .Some(source) = read_source(args[1]) else { return 1 }
     let .Some(graph) = linked_source(args[1], source, false) else { return 1 }
-    let .Some(cpu) = std.os.host_arch_raw() else { std.sys.Stdio.eprintln("unknown target architecture"); return 1 }
-    let arch = match cpu { .X86_64 => "x86_64", .Aarch64 => "aarch64" }
-    let report = fingerprints(graph, "$arch-${std.os.target()}") catch {
+    let .Some(target) = fingerprint_target() else { std.sys.Stdio.eprintln("unknown target architecture"); return 1 }
+    let refs = function_refs(graph)
+    let report = fingerprints(graph, target, refs, indexed_graph(graph, refs)) catch {
         Diagnostic { at, message } => { report_linked(graph.sources, Diagnostic { at, message }); return 1 },
         NotFound { .. } => { std.sys.Stdio.eprintln("incomplete definition graph"); return 1 },
     }

@@ -1,6 +1,6 @@
 namespace clot
 
-priv enum Tool { Format, FormatCheck, Check { json: bool, strict: bool }, Test(TestOptions) }
+priv enum Tool { Format, FormatCheck, Check { json: bool, strict: bool, cache: Option<VerdictCache> }, Test(TestOptions) }
 priv struct TestOptions { allowed: Vec<str> = [], coverage: bool = false }
 
 priv fn read_source(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
@@ -24,11 +24,12 @@ priv fn load_source(path: str, mut output: DiagnosticOutput) -> Option<str> need
 
 priv fn linked_source(path: str, source: str, coverage: bool) -> Option<Linker> needs { std.sys.Fs, std.sys.Stdio } {
     let output = DiagnosticOutput {}
-    link_source(path, source, coverage, false, mut output)
+    link_source(path, source, coverage, false, .None, mut output)
 }
 
-priv fn link_source(path: str, source: str, coverage: bool, allow_missing: bool, mut output: DiagnosticOutput) -> Option<Linker> needs { std.sys.Fs, std.sys.Stdio } {
+priv fn link_source(path: str, source: str, coverage: bool, allow_missing: bool, cache: Option<VerdictCache>, mut output: DiagnosticOutput) -> Option<Linker> needs { std.sys.Fs, std.sys.Stdio } {
     let graph = Linker { allow_missing }
+    graph.program.cache = cache.clone()
     graph.program.instrument = coverage
     link(mut graph, module_path(path), source) catch {
         e => {
@@ -85,6 +86,7 @@ priv fn run_tool(root: str, tool: Tool, mut output: DiagnosticOutput) -> u8 need
     } else { paths.push(root.clone()) }
     let coverage = tool is .Test(config) && config.coverage
     let allow_missing = tool is .Check { strict, .. } && !strict
+    let incremental: Option<VerdictCache> = if tool is .Check { cache, .. } { cache.clone() } else { .None }
     let ran = false
     for file in paths {
         let path = file.clone()
@@ -97,7 +99,15 @@ priv fn run_tool(root: str, tool: Tool, mut output: DiagnosticOutput) -> u8 need
             if format_file(path, source, tool)? != 0 { status = 1 }
             continue
         }
-        let .Some(graph) = link_source(path, source, coverage, allow_missing, mut output) else { status = 1; continue }
+        let .Some(graph) = link_source(path, source, coverage, allow_missing, incremental, mut output) else { status = 1; continue }
+        if incremental is .Some(cache) {
+            let impact = changed_checks(graph, cache) catch {
+                Diagnostic { at, message } => { emit_diagnostic(mut output, path, source, .Some(at), message); status = 1; continue },
+                NotFound { .. } => { emit_diagnostic(mut output, path, source, .None, "incomplete definition graph"); status = 1; continue },
+            }
+            if output.json { output.batch.changes.push(impact) }
+            else { show_changes(impact)? }
+        }
         let .Test(options) = tool else { continue }
         if graph.program.cases.is_empty() {
             if recursive { continue }
