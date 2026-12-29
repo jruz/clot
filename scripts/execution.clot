@@ -4,7 +4,11 @@ extern hyperfine
 extern time
 extern printf
 
-type Timing { command: String, median: Number }
+type WallClock { median: Number }
+type Summary { time_wall_clock: WallClock }
+type Strategy { name: String, command: String, summary: Summary }
+type Strategies { results: List<Strategy> }
+type Timing { command: String, summary: Summary }
 type Hyperfine { results: List<Timing> }
 
 fn duration(seconds: Number, exponent: String, format: String) -> Result<Number> {
@@ -12,8 +16,12 @@ fn duration(seconds: Number, exponent: String, format: String) -> Result<Number>
   printf(format, [fixed, exponent] | join "") | from json
 }
 
-fn timings(path: String) -> Result<Hyperfine> {
-  read_file(path)? | from json
+fn strategy_timings() -> Result<Strategies> {
+  read_file("tmp/execution.json")? | from json
+}
+
+fn comparison_timings() -> Result<Hyperfine> {
+  read_file("tmp/compare-execution.json")? | from json
 }
 
 fn peak(command: String, input: String) -> Result<Int> {
@@ -46,18 +54,11 @@ fn strategies() {
     "--command-name", "interpreter", interpreter, "--command-name", "bytecode", bytecode,
     "--command-name", "tinycc", tinycc, "--command-name", "gcc", gcc,
     "--command-name", "prebuilt", prebuilt) | print
-  let report = timings("tmp/execution.json")?
+  let report = strategy_timings()?
   report.results | map { row => {
-    strategy: row.command
-    median_ms: duration(row.median, "e3", "%.3f")?
-    peak_kib: peak(match row.command {
-      "interpreter" => interpreter,
-      "bytecode" => bytecode,
-      "tinycc" => tinycc,
-      "gcc" => gcc,
-      "prebuilt" => prebuilt,
-      _ => row.command | fail
-    }, input)?
+    strategy: row.name
+    median_ms: duration(row.summary.time_wall_clock.median, "e3", "%.3f")?
+    peak_kib: peak(row.command, input)?
   } } | to json
 }
 
@@ -67,10 +68,10 @@ fn comparison() {
     "--input", "tmp/input", "--export-json", "tmp/compare-execution.json",
     "-L", "host", "ocaml,rust,blood", "-L", "mode", "run,vm",
     "-L", "source", "examples/dns.clot,tmp/large.clot", "tmp/clot-{host} {mode} {source}") | print
-  let report = timings("tmp/compare-execution.json")?
+  let report = comparison_timings()?
   report.results | map { row => {
     command: row.command
-    median_us: duration(row.median, "e6", "%.0f")?
+    median_us: duration(row.summary.time_wall_clock.median, "e6", "%.0f")?
     peak_kib: peak(row.command, input)?
   } } | to json
 }
