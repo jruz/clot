@@ -24,6 +24,43 @@ priv struct CommandHelp {
 
 priv fn is_help(arg: str) -> bool { arg == "--help" || arg == "-h" }
 
+priv fn wants_script_help(f: Signature, args: Vec<str>) -> bool {
+    if args.is_empty() { return false }
+    if is_help(args[0]) { return true }
+    for param in f.params { if param.rest { return false } }
+    for arg in args {
+        if arg == "--" { break }
+        if is_help(arg) { return true }
+    }
+    false
+}
+
+priv fn schema_parameters(fields: Map<str, Token>) -> Vec<Parameter> {
+    let params: Vec<Parameter> = []
+    if fields.lookup("command") is .Some(ty) {
+        params.push(Parameter { id: Token { at: ty.at, text: "command" }, ty })
+    }
+    for key in fields.keys_view() {
+        if key != "command" && fields.lookup(key) is .Some(ty) {
+            params.push(Parameter { id: Token { at: ty.at, text: key.clone() }, ty, flag: "--$key" })
+        }
+    }
+    params
+}
+
+priv fn script_help(graph: Linker, f: Signature, path: str) -> CommandHelp {
+    let entry = f.clone()
+    if entry.params.is_empty() && graph.program.routines.get_view("main") is .Some(body) {
+        for expr in body.ops {
+            if expr.op is .System(op) && op is .Cli(schema) && graph.program.records.get_view(schema) is .Some(fields) {
+                entry.params = schema_parameters(fields)
+                break
+            }
+        }
+    }
+    command_help(graph, entry, "run $path")
+}
+
 priv fn source_description(source: str, at: u64) -> str {
     let lines = source[0..at].clone().split("\n")
     let start = lines.len()-1

@@ -89,8 +89,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             let .Some(graph) = linked_source(path, source, false) else { return 1 }
             let typed = graph.program.signatures.get_view("main") is .Some(entry) && !entry.params.is_empty()
             let .Some(inputs) = system_inputs(args, typed, review.mode is .Run) else { return 1 }
-            if !inputs.args.is_empty() && is_help(inputs.args[0]) && graph.program.signatures.get_view("main") is .Some(f) {
-                show_help(command_help(graph, f, "run $path"), inputs.args.contains("--json"))?
+            if graph.program.signatures.get_view("main") is .Some(f) && wants_script_help(f, inputs.args) {
+                show_help(script_help(graph, f, path), inputs.args.contains("--json"))?
                 return 0
             }
             if !(review.mode is .Run) {
