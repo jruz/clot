@@ -1,0 +1,177 @@
+namespace clot
+
+priv struct MergePart { start: u64, end: u64, text: str, header: str, contract: str, index: u64 }
+priv struct MergeFile {
+    graph: DefinitionGraph,
+    parts: Map<str, MergePart> = Map.new(),
+    outside: Vec<str> = [],
+}
+
+priv fn leading_comments(source: str, at: u64) -> u64 {
+    let line = at
+    while line > 0 && source.byte(line-1) != '\n' { line -= 1 }
+    if !source[line..at].trim().is_empty() { return at }
+    let start = at
+    while line > 0 {
+        let end = line - 1
+        line = end
+        while line > 0 && source.byte(line-1) != '\n' { line -= 1 }
+        if !source[line..end].trim().starts_with("//") { break }
+        start = line
+    }
+    start
+}
+
+priv fn merge_range(source: str, mut p: Parser, index: u64, contract: str) -> MergePart fails { Diagnostic } {
+    let first = if p.index > 0 && p.tokens[p.index-1].text == "pub" { p.index - 1 } else { p.index }
+    let start = leading_comments(source, p.tokens[first].at)
+    let declaration = p.tokens[first].at
+    p.index += 1
+    let f = function_header(mut p)?
+    if peek(p).text == "{" { let _ = skip_body(mut p)? }
+    let last = p.tokens[p.index-1]
+    let end = last.at + last.text.len()
+    let line = source.find_from("\n", end) ?? source.len()
+    if source[end..line].trim().starts_with("//") { end = line }
+    MergePart { start, end, text: source[start..end].clone(), header: source[declaration..f.end].clone(), contract: contract.clone(), index }
+}
+
+priv fn merge_file(linked: Linker) -> MergeFile fails { Diagnostic, NotFound } {
+    let file = linked.sources[0]
+    let graph = definition_graph(linked)
+    let effects = infer_capabilities(graph)?
+    let indices: Map<str, u64> = Map.new()
+    for i in 0..graph.definitions.len() { indices.insert(graph.definitions[i].id.clone(), i) }
+    let result = MergeFile { graph }
+    let p = script_tokens(file.source)?
+    let cursor: u64 = 0
+    while !peek(p).text.is_empty() {
+        if peek(p).text != "fn" { p.index += 1; continue }
+        let id = p.tokens[p.index+1]
+        let .Some(f) = linked.program.signatures.get_view(id.text) else { p.index += 1; continue }
+        if f.id.at != id.at { p.index += 1; continue }
+        let index = indices.get("${file.path}::${id.text}")?
+        let summary = effects.definitions[index]
+        let contract = encode_parts([signature_identity(linked, f)?, std.json.encode(summary.declared), std.json.encode(summary.inferred)])
+        let part = merge_range(file.source, mut p, index, contract)?
+        if f.output.is_none() { part.header.push(" (inferred: ${api_type(linked.program, f.result)})") }
+        if !summary.inferred.is_empty() { part.header.push(" effects: ${std.text.join(summary.inferred, ", ")}") }
+        let gap = file.source[cursor..part.start].trim()
+        if !gap.is_empty() { result.outside.push(gap.clone()) }
+        cursor = part.end
+        result.parts.insert(id.text.clone(), part)
+    }
+    let tail = file.source[cursor..file.source.len()].trim()
+    if !tail.is_empty() { result.outside.push(tail.clone()) }
+    result
+}
+
+priv fn merge_snapshot(path: str, source: str) -> Option<MergeFile> needs { std.sys.Fs, std.sys.Stdio } {
+    let output = DiagnosticOutput {}
+    let .Some(linked) = link_source(path, source, false, true, mut output) else { return .None }
+    let snapshot = merge_file(linked) catch {
+        Diagnostic { at, message } => { report(path, source, Diagnostic { at, message }); return .None },
+        NotFound { .. } => { std.sys.Stdio.eprintln("cannot identify all definitions in $path"); return .None },
+    }
+    .Some(snapshot)
+}
+
+priv fn same_part(a: MergeFile, b: MergeFile, name: str) -> bool {
+    let .Some(left) = a.parts.get_view(name) else { return !b.parts.contains(name) }
+    let .Some(right) = b.parts.get_view(name) else { return false }
+    left.text == right.text
+}
+
+priv fn same_contract(a: MergeFile, b: MergeFile, name: str) -> bool {
+    let .Some(left) = a.parts.get_view(name) else { return !b.parts.contains(name) }
+    let .Some(right) = b.parts.get_view(name) else { return false }
+    left.contract == right.contract
+}
+
+priv fn affected(file: MergeFile, name: str, mut callers: Set<str>) {
+    if file.parts.get_view(name) is .Some(part) {
+        for id in transitive_callers(file.graph, part.index) { let _ = callers.insert(id.clone()) }
+    }
+}
+
+priv fn report_contract(file: MergeFile, side: str, name: str) needs { std.sys.Stdio } {
+    if file.parts.get_view(name) is .Some(part) { std.sys.Stdio.eprintln("  $side: ${part.header}") }
+    else { std.sys.Stdio.eprintln("  $side: removed") }
+}
+
+priv fn merge_preview(base: MergeFile, ours: MergeFile, theirs: MergeFile, source: str) -> Option<str> needs { std.sys.Stdio } {
+    if base.outside != ours.outside || base.outside != theirs.outside {
+        std.sys.Stdio.eprintln("ambiguous merge: changes outside function definitions")
+        return .None
+    }
+    let names: Set<str> = Set.new()
+    for name in ours.parts.keys_view() { let _ = names.insert(name.clone()) }
+    for name in theirs.parts.keys_view() { let _ = names.insert(name.clone()) }
+    for name in base.parts.keys_view() { let _ = names.insert(name.clone()) }
+    let conflict = false
+    for name in names.items_view() {
+        let overlap = !same_part(base, ours, name) && !same_part(base, theirs, name) && !same_part(ours, theirs, name)
+        let changed = base.parts.contains(name) && (!same_contract(base, ours, name) || !same_contract(base, theirs, name))
+        if !overlap && !changed { continue }
+        let incompatible = !same_contract(ours, theirs, name)
+        if overlap {
+            conflict = true
+            let kind = if incompatible { "incompatible contracts" } else { "ambiguous edits" }
+            std.sys.Stdio.eprintln("$name: $kind")
+        } else { std.sys.Stdio.eprintln("$name: contract changed") }
+        if incompatible {
+            report_contract(ours, "ours", name)
+            report_contract(theirs, "theirs", name)
+        }
+        let callers: Set<str> = Set.new()
+        affected(base, name, mut callers)
+        affected(ours, name, mut callers)
+        affected(theirs, name, mut callers)
+        for id in callers.items_view() { std.sys.Stdio.eprintln("  affected caller: $id") }
+    }
+    if conflict { return .None }
+    let merged = ""
+    let cursor: u64 = 0
+    for name in ours.parts.keys_view() {
+        if !same_part(base, ours, name) || same_part(base, theirs, name) { continue }
+        let .Some(part) = ours.parts.get_view(name) else { continue }
+        merged.push(source[cursor..part.start])
+        cursor = part.end
+        if theirs.parts.get_view(name) is .Some(replacement) {
+            merged.push(replacement.text)
+            if cursor < source.len() && source.byte(cursor) != '\n' && source.byte(cursor) != '\r' { merged.push("\n") }
+        }
+    }
+    merged.push(source[cursor..source.len()])
+    for name in theirs.parts.keys_view() {
+        if base.parts.contains(name) || ours.parts.contains(name) { continue }
+        if theirs.parts.get_view(name) is .Some(addition) { merged.push("\n${addition.text}\n") }
+    }
+    .Some(merged)
+}
+
+priv fn merge_command(args: Vec<str>, review: Review) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let apply = args.len() == 5 && args[4] == "--apply"
+    if !(review.mode is .Run) || args.len() != 4 && !apply {
+        std.sys.Stdio.eprintln("usage: clot merge BASE OURS THEIRS [--apply] (writes OURS only with --apply)")
+        if args.len() == 2 && is_help(args[1]) { return 0 }
+        return 1
+    }
+    let path = args[2]
+    let .Some(original) = read_source(args[1]) else { return 1 }
+    let .Some(source) = read_source(path) else { return 1 }
+    let .Some(incoming) = read_source(args[3]) else { return 1 }
+    let .Some(base) = merge_snapshot(path, original) else { return 1 }
+    let .Some(ours) = merge_snapshot(path, source) else { return 1 }
+    let .Some(theirs) = merge_snapshot(path, incoming) else { return 1 }
+    let .Some(merged) = merge_preview(base, ours, theirs, source) else { return 1 }
+    if linked_source(path, merged, false).is_none() {
+        std.sys.Stdio.eprintln("merge failed strict check; no changes written")
+        return 1
+    }
+    if !apply { std.sys.Stdio.write_out(merged)?; return 0 }
+    let .Some(current) = read_source(path) else { return 1 }
+    if current != source { std.sys.Stdio.eprintln("$path changed during merge"); return 1 }
+    if merged != source { std.sys.write_text(path, merged)? }
+    0
+}

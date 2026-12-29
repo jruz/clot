@@ -44,6 +44,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         expand_script(mut args)
         let .Some(review) = review_options(mut args) else { return 1 }
         if !args.is_empty() && args[0] == "doc" { return doc_command(args)? }
+        if !args.is_empty() && args[0] == "merge" { return merge_command(args, review)? }
         if !args.is_empty() && args[0] == "diff" { return diff_command(args)? }
         if !args.is_empty() && args[0] == "effects" { return effects_command(args)? }
         if !args.is_empty() && args[0] == "graph" { return graph_command(args)? }

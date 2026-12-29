@@ -199,6 +199,7 @@ clot doc tasks.clot --test</code></pre>
           <li><strong>Patch:</strong> neither of the above.</li>
         </ul>
         <p>A suggestion doesn’t guarantee compatibility. For example, removing <code>trim</code> alone leaves the signature unchanged but breaks the <a href="#testing">padding test</a>.</p>
+        <p>For a three-way preview, run <code>clot merge base.clot ours.clot theirs.clot</code>. Clot prints the merged source, keeping comments with their functions. It reports conflicting edits and affected callers on stderr. Add <code>--apply</code> to update only <code>ours.clot</code> after a strict check. Resolve edits outside functions manually.</p>
       </section>
       <a href="#top">Back to top ↑</a>
     </main>
