@@ -36,7 +36,7 @@ module.exports = grammar({
       optional(seq('->', field('result', $.type_reference))), field('body', $.block),
     ),
     parameter: $ => seq(choice(
-      field('name', $.identifier),
+      seq(optional('...'), field('name', $.identifier)),
       seq(field('name', $.long_flag), optional(seq('(', field('short', $.short_flag), ')'))),
     ), ':', $.type_reference),
     long_flag: _ => /--[a-zA-Z][a-zA-Z_0-9-]*/,

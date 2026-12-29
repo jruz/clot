@@ -37,7 +37,7 @@ priv fn spacing(previous: str, current: str, next: str, depth: u64, newline: boo
             return "\n${indentation(depth)}"
         }
     }
-    if previous == "(" || previous == "." || previous == "<" || "().?:,<>".contains(current) { return "" }
+    if previous == "(" || previous == "." || previous == "..." || previous == "<" || "().?:,<>".contains(current) { return "" }
     " "
 }
 

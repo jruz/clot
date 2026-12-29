@@ -144,6 +144,7 @@ priv fn signature(mut p: Parser) -> Signature fails { Diagnostic } {
     let aliases: Set<str> = Set.new()
     let seen: Set<str> = Set.new()
     while !accept(mut p, ")") {
+        if !params.is_empty() && params[params.len()-1].rest { fail problem(peek(p), "rest argument must come last") }
         let param = cli_parameter(mut p)?
         if !seen.insert(param.id.text.clone()) { fail problem(param.id, "duplicate parameter") }
         if !param.short.is_empty() && !aliases.insert(param.short.clone()) { fail problem(param.id, "duplicate short flag") }

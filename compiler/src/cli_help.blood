@@ -8,6 +8,7 @@ priv struct ArgumentHelp {
     short: str,
     required: bool,
     repeatable: bool,
+    rest: bool,
     choices: Vec<str>,
     description: str,
 }
@@ -58,7 +59,7 @@ priv fn argument_help(m: Module, param: Parameter, source: str) -> ArgumentHelp 
     choices.sort()
     ArgumentHelp {
         name: param.id.text.clone(), ty: source_name(base), flag: param.flag.clone(), short: param.short.clone(),
-        required: !cli_optional(param), repeatable, choices, description: argument_description(source, param.id.at),
+        required: !cli_optional(param), repeatable, rest: param.rest, choices, description: argument_description(source, param.id.at),
     }
 }
 
@@ -67,7 +68,8 @@ priv fn argument_label(arg: ArgumentHelp, detailed: bool) -> str {
     if detailed && !arg.short.is_empty() { label = "${arg.short}, $label" }
     if label.is_empty() { label = "<${arg.name}: ${arg.ty}>" }
     else if arg.ty != "Bool" || arg.repeatable { label.push(" <${arg.ty}>") }
-    if arg.repeatable { label.push("...") }
+    if arg.rest { label = "...$label" }
+    else if arg.repeatable { label.push("...") }
     if !detailed && !arg.required { return "[$label]" }
     label
 }

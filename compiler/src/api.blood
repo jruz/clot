@@ -38,6 +38,7 @@ priv fn api_entry(graph: Linker, f: Signature) -> ApiEntry {
     let params: Vec<str> = []
     for param in f.params {
         let label = if param.flag.is_empty() { param.id.text.clone() } else { param.flag.clone() }
+        if param.rest { label = "...$label" }
         if !param.short.is_empty() { label.push(" (${param.short})") }
         params.push("$label: ${api_type(graph.program, param.ty.text)}")
     }

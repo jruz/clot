@@ -1,10 +1,11 @@
 namespace clot
 
 priv fn cli_parameter(mut p: Parser) -> Parameter fails { Diagnostic } {
+    let rest = accept(mut p, "...")
     let t = peek(p)
     let flag = ""
     let short = ""
-    let id = if t.text.starts_with("--") {
+    let id = if !rest && t.text.starts_with("--") {
         let raw = t.text[2..t.text.len()].clone()
         if raw.is_empty() || !letter(raw.byte(0)) || raw == "_" || raw == "help" {
             fail problem(t, "expected a flag name other than --help")
@@ -24,7 +25,8 @@ priv fn cli_parameter(mut p: Parser) -> Parameter fails { Diagnostic } {
     } else { name(mut p)? }
     expect(mut p, ":")?
     let ty = type_ref(mut p)?
-    Parameter { id, ty, flag, short }
+    if rest && ty.text != "List<String>" { fail problem(ty, "rest argument must be List<String>") }
+    Parameter { id, ty, flag, short, rest }
 }
 
 priv fn cli_optional(param: Parameter) -> bool {
@@ -88,6 +90,11 @@ priv fn bind_arguments(m: Module, f: Signature, args: Vec<str>) -> Map<str, Valu
         let arg = args[i]
         i += 1
         if !positional && arg == "--" { positional = true; continue }
+        while next < f.params.len() && !f.params[next].flag.is_empty() { next += 1 }
+        if next < f.params.len() && f.params[next].rest && (positional || !flags.contains(arg)) {
+            values[next] = args.slice(i-1, args.len())
+            break
+        }
         if !positional && arg.len() > 1 && arg.starts_with("-") && !digit(arg.byte(1)) {
             let .Some(index) = flags.lookup(arg) else { fail problem(f.id, "unknown flag: $arg") }
             if f.params[index].ty.text == "Bool" { values[index].push("true"); continue }
@@ -96,7 +103,6 @@ priv fn bind_arguments(m: Module, f: Signature, args: Vec<str>) -> Map<str, Valu
             i += 1
             continue
         }
-        while next < f.params.len() && !f.params[next].flag.is_empty() { next += 1 }
         if next == f.params.len() { fail problem(f.id, "unexpected positional argument") }
         values[next].push(arg.clone())
         if !f.params[next].ty.text.starts_with("List<") { next += 1 }
