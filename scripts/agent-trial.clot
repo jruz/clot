@@ -1,0 +1,257 @@
+extern env
+extern git
+extern date
+extern expr
+extern mkdir
+
+type Program {
+  file: String,
+  source: String,
+  build: List<String>,
+  run: List<String>
+}
+
+type Row {
+  task: String,
+  correct: Bool,
+  first_correct_edit_us: String,
+  build_wait_us: String,
+  tokens: String,
+  files_read: String,
+  retries: String
+}
+type Build { wait: String, ok: Bool }
+type Usage { tokens: String, files_read: String, retries: String }
+type Trial { patch: String, report: String, correct: Bool }
+
+enum Language { Clot, Rust, Gleam, Clojure }
+
+fn program(language: Language) -> Program {
+  match language {
+    Clot => {
+      file: "dns.clot",
+      source: """fn classify(ip: String) -> String {
+  match ip {
+    "100.64.0.1" => "primary",
+    "100.64.0.2" => "secondary",
+    _ => "other"
+  }
+}
+
+fn main() {
+  [classify("192.0.2.1"), classify("192.0.2.2"), classify("100.64.0.1"), classify("100.64.0.2"), classify("unknown")] | join " "
+}
+""",
+      build: [],
+      run: ["env", "clot", "run", "dns.clot"]
+    },
+    Rust => {
+      file: "dns.rs",
+      source: """fn classify(ip: &str) -> &str {
+    match ip {
+        "100.64.0.1" => "primary",
+        "100.64.0.2" => "secondary",
+        _ => "other",
+    }
+}
+
+fn main() {
+    let ips = ["192.0.2.1", "192.0.2.2", "100.64.0.1", "100.64.0.2", "unknown"];
+    println!("{}", ips.map(classify).join(" "));
+}
+""",
+      build: ["env", "rustc", "dns.rs"],
+      run: ["env", "./dns"]
+    },
+    Gleam => {
+      file: "src/dns.gleam",
+      source: """fn classify(ip: String) -> String {
+  case ip {
+    "100.64.0.1" -> "primary"
+    "100.64.0.2" -> "secondary"
+    _ -> "other"
+  }
+}
+
+pub fn labels() {
+  [classify("192.0.2.1"), classify("192.0.2.2"), classify("100.64.0.1"), classify("100.64.0.2"), classify("unknown")]
+}
+""",
+      build: ["env", "gleam", "build"],
+      run: ["env", "node", "--input-type=module", "-e", "import {labels} from './build/dev/javascript/dns/dns.mjs'; console.log(labels().toArray().join(' '))"]
+    },
+    Clojure => {
+      file: "dns.clj",
+      source: """#!/usr/bin/env bb
+(ns dns)
+
+(defn classify [ip]
+  (case ip
+    "100.64.0.1" "primary"
+    "100.64.0.2" "secondary"
+    "other"))
+
+(->> ["192.0.2.1", "192.0.2.2", "100.64.0.1", "100.64.0.2", "unknown"]
+     (map classify)
+     (apply println))
+""",
+      build: [],
+      run: ["env", "bb", "dns.clj"]
+    }
+  }
+}
+
+fn project(dir: String) -> Result<String> {
+  let src = mkdir([dir, "src"] | join "/")
+  let config = write_file([dir, "gleam.toml"] | join "/", "name = \"dns\"\nversion = \"1.0.0\"\ntarget = \"javascript\"\n")?
+  ""
+}
+
+fn prepare(dir: String, spec: Program) -> Result<String> {
+  let config = match spec.file {
+    "src/dns.gleam" => project(dir)?,
+    _ => ""
+  }
+  let saved = write_file([dir, spec.file] | join "/", spec.source)?
+  git("-C", dir, "add", "--force", "--", spec.file)
+}
+
+fn now() {
+  date("+%s%6N") | trim
+}
+
+fn elapsed(start: String) {
+  expr(now()?, "-", start) | trim
+}
+
+fn replay(dir: String, file: String, old: String, new: String) -> Result<Usage> {
+  let path = [dir, file] | join "/"
+  let source = read_file(path)?
+  let before = ["\"", old, "\" "] | join ""
+  let after = ["\"", new, "\" "] | join ""
+  let saved = write_file(path, source | replace before after)?
+  {tokens: "unavailable", files_read: "1", retries: "0"}
+}
+
+fn agent(dir: String, file: String, editor: String, old: String, new: String) -> Result<Usage> {
+  let prompt = ["In classify replace", old, "with", new, "without changing the inputs or other mappings."] | join " "
+  let result = capture_in(["env", editor, file, prompt], dir, "")
+  let output = match result.status == 0 {
+    true => result.stdout,
+    false => ["Editor failed; expected FILE PROMPT arguments and JSON string fields tokens, files_read, retries:", result.stderr] | join " " | fail
+  }
+  output | from json
+}
+
+fn edit(dir: String, file: String, editor: String, old: String, new: String) -> Result<Usage> {
+  match editor {
+    "replay" => replay(dir, file, old, new)?,
+    _ => agent(dir, file, editor, old, new)?
+  }
+}
+
+fn verify(dir: String, spec: Program, expected: String) -> Result<Bool> {
+  let result = capture_in(spec.run, dir, "")
+  let actual = result.stdout | trim
+  match result.status == 0 {
+    true => actual == expected,
+    false => failed(result.stderr)?
+  }
+}
+
+fn failed(message: String) -> Result<Bool> {
+  let diagnostic = message | print
+  false
+}
+
+fn compile(dir: String, spec: Program) -> Result<Build> {
+  let start = now()?
+  let result = capture_in(spec.build, dir, "")
+  let duration = elapsed(start)?
+  let ok = match result.status == 0 {
+    true => true,
+    false => failed(result.stderr)?
+  }
+  {wait: duration, ok: ok}
+}
+
+fn build(dir: String, spec: Program) -> Result<Build> {
+  let command = spec.build | join " "
+  match command {
+    "" => {wait: "unavailable", ok: true},
+    _ => compile(dir, spec)?
+  }
+}
+
+fn trial(dir: String, spec: Program, editor: String, task: String, suffix: String, expected: String) -> Result<Trial> {
+  let ready = prepare(dir, spec)?
+  let old = ["100.64.0.", suffix] | join ""
+  let new = ["192.0.2.", suffix] | join ""
+  let start = now()?
+  let usage = edit(dir, spec.file, editor, old, new)?
+  let duration = elapsed(start)?
+  let built = build(dir, spec)?
+  let correct = match built.ok {
+    true => verify(dir, spec, expected)?,
+    false => false
+  }
+  let first = match correct {
+    true => duration,
+    false => "unavailable"
+  }
+  let diff = git("-C", dir, "diff", "--no-ext-diff", "--no-color", "-U0", "--", spec.file)
+  let row: Row = {
+    task: task,
+    correct: correct,
+    first_correct_edit_us: first,
+    build_wait_us: built.wait,
+    tokens: usage.tokens,
+    files_read: usage.files_read,
+    retries: usage.retries
+  }
+  let report = row | to json
+  {patch: diff, report: report, correct: correct}
+}
+
+fn check_combined(dir: String, spec: Program) -> Result<Bool> {
+  let built = build(dir, spec)?
+  match built.ok {
+    true => verify(dir, spec, "primary secondary other other other")?,
+    false => false
+  }
+}
+
+fn conflict_count(flags: String) {
+  match flags {
+    "" => 0,
+    "x" => 1,
+    _ => 2
+  }
+}
+
+fn integrate(dir: String, spec: Program, a: Trial, b: Trial) -> Result<String> {
+  let ready = prepare(dir, spec)?
+  let patches = [a.patch, b.patch]
+  let conflicts = patches | filter { patch => capture_in(["git", "apply", "--unidiff-zero"], dir, patch).status != 0 }
+  let flags = conflicts | map { item => "x" } | join ""
+  let passed = match flags == "" {
+    true => check_combined(dir, spec)?,
+    false => false
+  }
+  let failures = match passed {
+    true => 0,
+    false => 1
+  }
+  {conflicts: conflict_count(flags), integration_failures: failures} | to json
+}
+
+fn main(root: String, language: Language, editor: String) {
+  let spec = program(language)
+  let a = trial([root, "primary"] | join "/", spec, editor, "primary", "1", "primary other other secondary other")?
+  let b = trial([root, "secondary"] | join "/", spec, editor, "secondary", "2", "other secondary primary other other")?
+  let combined = match [a.correct, b.correct] == [true, true] {
+    true => integrate([root, "combined"] | join "/", spec, a, b)?,
+    false => "conflicts=unavailable integration_failures=unavailable (failed individual trial)"
+  }
+  [a.report, b.report, combined] | join "\n"
+}

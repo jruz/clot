@@ -1,0 +1,45 @@
+extern env
+extern git
+extern mktemp
+extern rmdir
+
+fn benchmark(revision: String, editor: String, language: String) -> Result<String> {
+  let root = mktemp("-d") | trim
+  let names = ["primary", "secondary", "combined"]
+  let paths = names | map { name => [root, name] | join "/" }
+  let added = paths | map { path => git("worktree", "add", "--quiet", "--detach", path, revision) }
+  let result = capture(["env", "clot", "run", "scripts/agent-trial.clot", "--", root, language, editor])
+  let removed = paths | map { path => git("worktree", "remove", "--force", path) }
+  let cleaned = rmdir(root)
+  match result.status == 0 {
+    true => [language, result.stdout | trim] | join "\n",
+    false => [language, result.stderr, result.stdout] | join " " | fail
+  }
+}
+
+fn installed(tool: String) -> Result<Bool> {
+  let result = capture(["env", tool, "--version"])
+  result.status == 0
+}
+
+fn report(revision: String, editor: String, language: String) -> Result<String> {
+  let tools = match language {
+    "Rust" => ["rustc"],
+    "Gleam" => ["gleam", "node"],
+    "Clojure" => ["bb"],
+    _ => ["git"]
+  }
+  let missing = tools | filter { tool => installed(tool)? == false } | join ", "
+  match missing {
+    "" => benchmark(revision, editor, language)?,
+    _ => [language, "all metrics unavailable; missing:", missing] | join " "
+  }
+}
+
+fn main(editor: String) {
+  let revision = git("rev-parse", "HEAD") | trim
+  let languages = ["Clot", "Rust", "Gleam", "Clojure"]
+  let reports = languages | map { language => report(revision, editor, language)? }
+  let header = ["revision", revision, "editor", editor, "timing=exclusive_us"] | join " "
+  [header, reports | join "\n"] | join "\n"
+}
