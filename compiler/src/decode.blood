@@ -1,7 +1,7 @@
 namespace clot
 
 priv fn json_schema(m: Module, t: Token, ty: str, mut seen: Set<str>) fails { Diagnostic } {
-    if ty == "String" || m.newtypes.contains(ty) { return }
+    if ty == "String" || ty == "Bool" || ty == "Int" || ty == "Number" || m.newtypes.contains(ty) { return }
     if ty.starts_with("List<") || ty.starts_with("Option<") {
         return json_schema(m, t, inner_type(ty), mut seen)?
     }
@@ -24,6 +24,17 @@ priv fn absent() -> Value {
 }
 
 priv fn decode_value(m: Module, node: std.json.Value, ty: str, path: str, at: u64) -> Value {
+    if ty == "Bool" {
+        let .Bool(flag) = node else { return invalid("expected boolean at $path", at) }
+        return .Bool(flag)
+    }
+    if ty == "Int" || ty == "Number" {
+        let .Number(number) = node else { return invalid("expected $ty at $path", at) }
+        if ty == "Int" && (number.text.contains(".") || number.text.contains("e") || number.text.contains("E")) {
+            return invalid("expected integer at $path", at)
+        }
+        return .Number(number.clone())
+    }
     if ty.starts_with("Option<") {
         if node.is_null() { return absent() }
         let value = decode_value(m, node, inner_type(ty), path, at)

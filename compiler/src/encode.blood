@@ -2,6 +2,8 @@ namespace clot
 
 priv fn json_value(value: Value, at: u64) -> std.json.Value fails { Diagnostic } {
     match value {
+        .Bool(flag) => .Bool(flag),
+        .Number(number) => .Number(number.clone()),
         .Text(text) => .Str(text.clone()),
         .List(items) => {
             let values: Vec<std.json.Value> = []

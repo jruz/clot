@@ -4,6 +4,7 @@ namespace clot
 priv enum Value {
     Unit,
     Bool { value: bool },
+    Number { value: std.json.Number },
     Text { text: str },
     Record { fields: Map<str, Value> },
     Variant { tag: str, payload: Vec<Value> },
@@ -19,6 +20,7 @@ priv fn display(value: Value) -> str {
     match value {
         .Unit => "()",
         .Bool(flag) => if flag { "true" } else { "false" },
+        .Number(number) => number.text.clone(),
         .Text(text) => text.clone(),
         .Err { message, .. } => "Err($message)",
         .Record(fields) => {
