@@ -42,12 +42,16 @@ priv fn spacing(previous: str, current: str, next: str, depth: u64, newline: boo
 }
 
 priv fn format_source(source: str) -> str fails { Diagnostic } {
-    let p = tokenize(source, true)?
+    let p = script_tokens(source)?
     let module = compile_tokens(mut p, false)?
     let multiline_pipe = false
     let output = ""
     let previous = ""
     let end: u64 = 0
+    if source.starts_with("#!") {
+        end = source.find("\n") catch { NotFound { .. } => source.len() }
+        output.push(source[0..end])
+    }
     let depth: u64 = 0
     let declaration = true
     let kind = ""

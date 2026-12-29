@@ -18,6 +18,18 @@ priv fn review_flag(arg: str) -> Option<ReviewMode> {
     }
 }
 
+priv fn expand_script(mut args: Vec<str>) {
+    let i: u64 = 0
+    while i < args.len() && (review_flag(args[i]).is_some() || args[i] == "--json") { i += 1 }
+    if i == args.len() || (!args[i].contains("/") && !args[i].ends_with(".clot")) { return }
+    let script = args.slice(0, i)
+    script.push("run")
+    script.push(args[i].clone())
+    script.push("--")
+    for j in i+1..args.len() { script.push(args[j].clone()) }
+    args = script
+}
+
 priv fn review_options(mut args: Vec<str>) -> Option<Review> needs { std.sys.Stdio } {
     let review = Review {}
     let rest: Vec<str> = []
@@ -42,11 +54,6 @@ priv fn review_options(mut args: Vec<str>) -> Option<Review> needs { std.sys.Std
     if review.mode is .Confirm && review.json {
         std.sys.Stdio.eprintln("--confirm requires a terminal preview")
         return .None
-    }
-    if !args.is_empty() && args[0].ends_with(".clot") {
-        let script: Vec<str> = ["run"]
-        for arg in args { script.push(arg.clone()) }
-        args = script
     }
     if args.is_empty() || (args[0] == "run" && args.len() < 2) || (args.len() > 1 && (args[0] == "test" || args[0] == "vm" || args[0] == "fmt")) {
         std.sys.Stdio.eprintln("usage: clot --effects|--dry-run|--confirm TASK | run FILE")

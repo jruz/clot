@@ -122,7 +122,7 @@ priv fn list_commands(graph: Linker, json: bool) needs { std.sys.Stdio } fails {
         }
     }
     if json { std.sys.Stdio.write_out("${std.json.encode(commands)}\n")?; return }
-    let text = "Usage: clot [--effects|--dry-run|--confirm] TASK [ARG...]\n       clot [--effects|--dry-run|--confirm] run FILE [-- ARGS...]\n       clot test|fmt|vm FILE\n       clot doc [FILE] [--json|--html|--test] [--check] [--coverage] [--search TEXT]\n       clot diff OLD.clot NEW.clot [--json]\n       clot --version\n       Add --json for structured help or effect previews.\n"
+    let text = "Usage: clot [--effects|--dry-run|--confirm] TASK [ARG...]\n       clot [--effects|--dry-run|--confirm] run FILE [-- ARGS...]\n       clot FILE [ARG...]\n       clot test|fmt|vm|emit-c FILE\n       clot doc [FILE] [--json|--html|--test] [--check] [--coverage] [--search TEXT]\n       clot diff OLD.clot NEW.clot [--json]\n       clot --version\n       Add --json for structured help or effect previews.\n"
     for info in commands {
         text.push("  ${info.usage[5..info.usage.len()]}")
         if !info.summary.is_empty() { text.push("  ${info.summary}") }

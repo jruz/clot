@@ -37,6 +37,16 @@ priv fn exported_name(graph: Linker, path: str, id: Token) -> str fails { Diagno
     fail problem(id, "$path does not export ${id.text}")
 }
 
+priv fn module_path(file: str) -> str needs { std.sys.Fs } {
+    let path = file.clone()
+    for _ in 0..40 {
+        let target = std.sys.Fs.read_link(path) catch { std.sys.IoError { .. } => { break } }
+        let dir = std.path.parent(path) catch { NotFound { .. } => "." }
+        path = if target.starts_with("/") { target.clone() } else { std.path.join(dir, target) }
+    }
+    std.path.normalize(path)
+}
+
 priv fn dependency(mut graph: Linker, path: str, at: Token) needs { std.sys.Fs } fails { Diagnostic } {
     if graph.exports.contains(path) { return }
     if graph.active.contains(path) { fail problem(at, "import cycle: $path") }
@@ -64,7 +74,7 @@ priv fn import_module(mut graph: Linker, mut scope: Scope, mut p: Parser, file: 
     if relative.is_empty() || relative.starts_with("/") { fail problem(at, "expected relative module path") }
     let dir = std.path.parent(file) catch { NotFound { .. } => "." }
     let filename = if relative.ends_with(".clot") { relative.clone() } else { "$relative.clot" }
-    let path = std.path.normalize(std.path.join(dir, filename))
+    let path = module_path(std.path.join(dir, filename))
     dependency(mut graph, path, at)?
     if accept(mut p, "as") {
         let alias = name(mut p)?
@@ -140,6 +150,11 @@ priv fn collect_declaration(mut p: Parser, mut scope: Scope, kind: Token, id: To
     }
 }
 
+priv fn script_tokens(source: str) -> Parser fails { Diagnostic } {
+    if source.starts_with("#!") { return tokenize("//${source[2..source.len()]}", true)? }
+    tokenize(source, true)?
+}
+
 priv fn link(mut graph: Linker, path: str, source: str) needs { std.sys.Fs } fails { Diagnostic } {
     let root = graph.sources.is_empty()
     if root {
@@ -150,7 +165,7 @@ priv fn link(mut graph: Linker, path: str, source: str) needs { std.sys.Fs } fai
     let start = graph.end
     graph.sources.push(SourceFile { path: path.clone(), source: source.clone(), start })
     graph.end += source.len() + 1
-    let p = tokenize(source, true) catch {
+    let p = script_tokens(source) catch {
         Diagnostic { at, message } => { fail Diagnostic { at: start + at, message: message.clone() } },
     }
     if root && !(p.tokens.any { t => t.text == "import" || t.text == "pub" }) {

@@ -36,9 +36,10 @@ pub fn main() -> u8 fails { std.sys.IoError } {
     provide { Terminal, std.os.Libc, std.sys.Host, std.tasks.PoolTasks, Transport } {
         let args = std.os.args()
         if args.len() == 1 && args[0] == "--version" {
-            std.sys.Stdio.write_out("clot 0.3.0+dev\n")?
+            std.sys.Stdio.write_out("clot 0.4.0\n")?
             return 0
         }
+        expand_script(mut args)
         let .Some(review) = review_options(mut args) else { return 1 }
         if !args.is_empty() && args[0] == "doc" { return doc_command(args)? }
         if !args.is_empty() && args[0] == "diff" { return diff_command(args)? }
@@ -46,16 +47,12 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let formatting = args.len() == 2 && args[0] == "fmt"
         let run = args.len() >= 2 && args[0] == "run"
         let running = run || (args.len() == 2 && args[0] == "vm")
-        if !testing && !formatting && !running && task_request(args) {
+        let emitting = args.len() == 2 && args[0] == "emit-c"
+        if !testing && !formatting && !running && !emitting {
             return provide { std.sys.FsSys, Directory } { task_command(args, review)? }
         }
         let allowed: Vec<str> = []
-        let path = if testing || running || formatting { args[1].clone() } else if args.len() == 1 {
-            args[0].clone()
-        } else {
-            std.sys.Stdio.eprintln("usage: clot [vm|fmt] FILE | clot run FILE [--allow-env NAME]... [-- ARGS...] | clot test FILE [--coverage] [--allow COMMAND]...")
-            return 1
-        }
+        let path = args[1]
         let coverage = false
         let i: u64 = 2
         while testing && i < args.len() {
@@ -96,7 +93,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         if testing || run {
             let graph = Linker {}
             graph.program.instrument = coverage
-            link(mut graph, std.path.normalize(path), source) catch {
+            link(mut graph, module_path(path), source) catch {
                 e => {
                     report_linked(graph.sources, e)
                     return 1

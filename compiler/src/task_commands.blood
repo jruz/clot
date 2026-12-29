@@ -4,12 +4,6 @@ priv extern service Directory {
     fn change(path: std.ffi.CStr) -> i32 = "chdir"
 }
 
-priv fn task_request(args: Vec<str>) -> bool {
-    if args.is_empty() { return true }
-    let cmd = args[0]
-    !cmd.contains("/") && !cmd.ends_with(".clot")
-}
-
 priv fn project_root() -> Option<str> needs { std.sys.Fs, std.sys.FsSys } fails { std.sys.IoError } {
     let dir = std.sys.cwd()?
     loop {
