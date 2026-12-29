@@ -4,14 +4,16 @@ Record the original invocation, working directory, required environment **names*
 
 ## Compare command behavior
 
-| Probe | Published `clot` v0.3.0 | Checkout `bin/clot` |
+`clot FILE` now runs the script. If a build step expects C source on stdout, use `clot emit-c FILE` instead. For script arguments, use `clot FILE ARGS...` or `clot run FILE -- ARGS...`.
+
+| Probe | v0.3.0 | v0.4.0 |
 | --- | --- | --- |
 | Bare `post-merge` in a command | Two arguments: `post`, `-merge` | One argument: `post-merge` |
 | Final value `""` | One newline | Zero bytes |
 | Successful command in a pipeline | Drops child stderr | Forwards child stderr separately from stdout |
 | Uncaught command failure with status 7 | Clot exits 1 | Clot exits 7 |
 
-For both builds, write `git hook run "post-merge"`. To check argument boundaries without running a hook, save this as `args.clot`:
+For compatibility with v0.3.0, write `git hook run "post-merge"`. To check argument boundaries without running a hook, save this as `args.clot`:
 
 ```clot
 extern printf
@@ -21,9 +23,27 @@ fn main() {
 }
 ```
 
-Run `clot run args.clot` and `bin/clot run args.clot` from the checkout. Expect `<post><-merge><-n><--show-current>` and `<post-merge><-n><--show-current>` respectively. Quote `"post-merge"` and both should print the second line.
+Run `clot args.clot` on v0.4.0. Expect `<post-merge><-n><--show-current>`.
 
-Use `capture` when the script must decide how to handle a failure. Both builds return `stdout`, `stderr` and `status` as fields without forwarding stderr or exiting with the child’s status. An uncaught failure can add a Clot diagnostic even when the exit code matches.
+## Choose how to run a command
+
+Declare the executable with `extern` and pass one string per argument.
+
+- Use `exec(argv)` to transform successful stdout. Clot forwards stderr separately.
+- Use `capture(argv)` to inspect `stdout`, `stderr` and `status` without forwarding stderr or propagating the child’s exit code.
+- Use `inherit(argv)` for interactive programs. The child uses the caller’s stdin, stdout and stderr directly. Like `exec`, it returns `Result<String>`, but success yields `""` because the child already wrote its output. An uncaught failure preserves the exit code and can add a Clot diagnostic.
+
+Save as `listen.clot` and run `clot listen.clot` in a terminal. Type a line, press Enter, then Ctrl-D on an empty line to finish. The same command previews, mocks and test permissions apply as for `exec`.
+
+```clot
+extern cat
+
+fn main() {
+  inherit(["cat"])
+}
+```
+
+## Map the original interface
 
 | Source pattern | Clot starting point |
 | --- | --- |
@@ -60,5 +80,5 @@ Expect `two words`. Check trailing newlines separately before replacing a byte-s
 ## Check parity before switching callers
 
 1. Test pure transformations with ordinary, empty and malformed inputs. For file, network or process dependencies, isolate the operation in a module and [mock the call](language.md). Assert arguments and call counts, including zero on skipped branches.
-2. Compare stdout, stderr and status separately on safe fixtures with published `clot`. Include a missing required argument and a path containing spaces. Distinguish invalid input from a valid empty result.
+2. Compare stdout, stderr and status separately on safe fixtures on the target version. Include a missing required argument and a path containing spaces. Distinguish invalid input from a valid empty result.
 3. For writes or external services, compare the planned targets and argument lists without executing them. Report untested effects, altered flags, output differences and unsupported behavior as gaps. Do not silently substitute defaults or switch callers on partial parity.

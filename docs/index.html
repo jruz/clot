@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Clot documentation · v0.3.0 and local tools</title>
+  <title>Clot documentation · v0.4.0</title>
   <link rel="stylesheet" href="index.css">
   <link rel="icon" href="stack.svg">
 </head>
@@ -12,14 +12,14 @@
   <div class="manual">
     <nav class="index" aria-label="Chapters">
       <a class="index__title" href="#top"><img src="stack.svg" alt="" width="42" height="42"> Clot</a>
-      <strong class="index__group">Guide · v0.3.0</strong>
+      <strong class="index__group">Guide · v0.4.0</strong>
       <a class="index__link" href="#install">Install</a>
       <a class="index__link" href="#tour">Language tour</a>
       <a class="index__link" href="#cli">CLI</a>
       <a class="index__link" href="#testing">Testing</a>
       <a class="index__link" href="#cookbook">Cookbook</a>
       <a class="index__link" href="#migration">Migration</a>
-      <strong class="index__group">Local · bin/clot</strong>
+      <strong class="index__group">Public APIs</strong>
       <a class="index__link" href="#doc">doc</a>
       <a class="index__link" href="#diff">diff</a>
     </nav>
@@ -31,7 +31,7 @@
       </header>
       <section id="install">
         <h2>Install</h2>
-        <p>This guide uses <strong>Clot v0.3.0</strong>. The <a href="#doc">doc</a> and <a href="#diff">diff</a> commands require a newer build from source.</p>
+        <p>This guide targets <strong>Clot v0.4.0</strong>. After installation, check <code>clot --version</code>.</p>
         <p>No checkout needed. With Nix flakes enabled, open a temporary shell on Linux or macOS (x86-64 or ARM64):</p>
         <pre><code>nix shell github:jruz/clot</code></pre>
         <p>Or install the Homebrew cask:</p>
@@ -65,6 +65,8 @@
           <dd>Show the tasks in <code>tasks.clot</code> and their parameters. Use <code>clot --help --json</code> for machine-readable help.</dd>
           <dt><code>clot TASK [ARG...]</code></dt>
           <dd>Run a project task. A function named <code>build_site</code> becomes <code>clot build-site</code>.</dd>
+          <dt><code>clot FILE [ARGS...]</code></dt>
+          <dd>Pass arguments and flags directly to <code>main</code>. For executable scripts, start with <code>#!/usr/bin/env clot</code>. Both <code>fmt</code> and <code>test</code> accept the shebang.</dd>
           <dt><code>clot run FILE [-- ARGS...]</code></dt>
           <dd>Call a script’s <code>main</code>. Put script flags after the separator, as in the <a href="#cookbook">cookbook</a>.</dd>
           <dt><code>clot fmt FILE</code></dt>
@@ -96,7 +98,20 @@
   text | lines | first?
 }</code></pre>
         <pre><code>clot run first.clot -- --file hello.clot</code></pre>
-        <p>The result is <samp>fn main() {</samp>. If you see <samp>expected --flag value</samp>, check that you included both the separator and the named flag.</p>
+        <p>The result is <samp>fn main() {</samp>. You can also run <code>clot first.clot --file hello.clot</code> without the separator.</p>
+        <h3>Run a script by name</h3>
+        <p>Add <code>#!/usr/bin/env clot</code> as the first line of <code>first.clot</code>, then run:</p>
+        <pre><code>chmod +x first.clot
+./first.clot --file hello.clot</code></pre>
+        <p>If you symlink the executable into a directory on your path, relative imports still resolve beside the target script.</p>
+        <h3>Share the terminal with a command</h3>
+        <p>Save as <code>listen.clot</code>. Run <code>clot listen.clot</code>, enter a line and press Ctrl-D on an empty line to finish.</p>
+        <pre><code><b>extern</b> cat
+
+<b>fn</b> main() {
+  inherit([<em>"cat"</em>])
+}</code></pre>
+        <p><code>inherit</code> gives the child your stdin, stdout and stderr. It returns an empty string on success, so Clot prints nothing extra. Use <code>exec</code> to process stdout instead, or <code>capture</code> to inspect both streams and the exit status.</p>
         <h3>Switch output with a flag</h3>
         <p>Save a copy of the greeting task as <code>next.clot</code> with this definition. The <code>match</code> expression selects one of two strings. The Boolean flag needs no value.</p>
         <pre><code>/// Greet a teammate.
@@ -118,22 +133,18 @@
           <li>Replace positional shell variables with typed inputs. Update callers to pass <code>-- --file PATH</code> or preserve the old positional interface with a task.</li>
           <li>Test the transformation separately from file access. Preview effects before switching callers. Keep the old command available until the outputs and failure behavior agree.</li>
         </ol>
-        <h3>Move from v0.3.0 to the local tools</h3>
-        <p>Quote <code>"post-merge"</code> to pass one command argument on both builds. Published v0.3.0 splits the bare word into <code>post</code> and <code>-merge</code>. Local <code>bin/clot</code> keeps it intact.</p>
-        <p>Local <code>bin/clot</code> writes no bytes for a final <code>""</code> instead of a newline. It forwards successful commands’ stderr and preserves an uncaught child exit code such as 7 instead of returning 1. On both builds, use <code>capture</code> to inspect stdout, stderr and status yourself.</p>
-        <p>Keep the installed <code>clot</code> on your path. In the repository root on x86-64 Linux, enter the development shell and build the compiler:</p>
-        <pre><code>nix develop
-clot build</code></pre>
-        <p>Use <code>bin/clot</code> explicitly from that root. For the examples below, put the guide’s <code>tasks.clot</code> (including its test) and <code>next.clot</code> in <code>tmp/guide/</code>. Don’t overwrite the repository’s task file.</p>
+        <h3>Move from v0.3.0 to v0.4.0</h3>
+        <p><code>clot FILE</code> now runs the script. To generate C source instead, use <code>clot emit-c FILE</code>.</p>
+        <p>Quote <code>"post-merge"</code> to pass one command argument on both builds. Clot v0.3.0 splits the bare word into <code>post</code> and <code>-merge</code>. Clot v0.4.0 keeps it intact.</p>
+        <p>Clot v0.4.0 writes no bytes for a final <code>""</code> instead of a newline. It forwards successful commands’ stderr and preserves an uncaught child exit code such as 7 instead of returning 1. On both builds, use <code>capture</code> to inspect stdout, stderr and status yourself.</p>
       </section>
       <section id="doc">
-        <span class="badge">Local build only</span>
         <h2>doc</h2>
-        <p>Inspect public functions and <code>main</code> without running them. Omit the file to inspect <code>tasks.clot</code> in the current directory. <a href="#migration">Build bin/clot</a> first.</p>
-        <pre><code>bin/clot doc tmp/guide/tasks.clot --search String --json
-bin/clot doc tmp/guide/tasks.clot --coverage --check
-bin/clot doc tmp/guide/tasks.clot --html &gt; tmp/guide/api.html
-bin/clot doc tmp/guide/tasks.clot --test</code></pre>
+        <p>Inspect public functions and <code>main</code> without running them. Omit the file to inspect <code>tasks.clot</code> in the current directory. Try the <a href="#tour">greeting task</a> with its <a href="#testing">inline test</a>.</p>
+        <pre><code>clot doc tasks.clot --search String --json
+clot doc tasks.clot --coverage --check
+clot doc tasks.clot --html &gt; api.html
+clot doc tasks.clot --test</code></pre>
         <dl>
           <dt><code>--search TEXT</code> · <code>--json</code></dt>
           <dd>Filter by signature, type or description. JSON includes argument metadata, source locations and example names.</dd>
@@ -146,10 +157,9 @@ bin/clot doc tmp/guide/tasks.clot --test</code></pre>
         </dl>
       </section>
       <section id="diff">
-        <span class="badge">Local build only</span>
         <h2>diff</h2>
-        <p>Compare two public interfaces, old file first. Use the <a href="#migration">local compiler</a> and the two greeting examples:</p>
-        <pre><code>bin/clot diff tmp/guide/tasks.clot tmp/guide/next.clot --json</code></pre>
+        <p>Compare two public interfaces, old file first. Compare the <a href="#tour">original greeting</a> with the <a href="#cookbook">version that adds a flag</a>:</p>
+        <pre><code>clot diff tasks.clot next.clot --json</code></pre>
         <p>Adding <code>--loud</code> changes the signature, so <code>suggestion</code> is <samp>major</samp>. Omit <code>--json</code> for a readable report.</p>
         <ul>
           <li><strong>Major:</strong> removed functions, changed signatures or argument choices, or new external commands.</li>

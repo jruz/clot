@@ -1,6 +1,6 @@
 # Tasks and CLI inspection
 
-## Published v0.3.0 and local builds
+## Project tasks
 
 Save as `tasks.clot` in a scratch project. Keep helpers private. Use `///` above public functions to supply help text.
 
@@ -20,7 +20,11 @@ clot --help
 clot show-label green --verbose
 ```
 
-The CLI exposes `show_label` as `show-label`. Pass `name` positionally and the Boolean switch by name. Expect `label: green`. Inside the function, match on `verbose` without the dashes. Unlike a task, a standalone script takes its arguments after `clot run FILE --`.
+The CLI exposes `show_label` as `show-label`. Pass `name` positionally and the Boolean switch by name. Expect `label: green`. Inside the function, match on `verbose` without the dashes.
+
+## Standalone scripts
+
+Use `clot FILE ARGS...` or `clot run FILE -- ARGS...`. Pass script flags directly with the first form, for example `clot first.clot --file hello.clot`. With `#!/usr/bin/env clot` on line one and execute permission, use `./first.clot --file hello.clot`. `clot fmt` preserves the shebang and `clot test` accepts it.
 
 Put preview options **before** the task or `run`. With [echo.clot](migration.md):
 
@@ -31,18 +35,16 @@ clot --json --effects run echo.clot -- green
 
 Look for the external command and stdout effect. Review conditional effects too. Clot cannot see inside external programs. Neither preview is a sandbox. Unlike a preview, `--confirm` can proceed to execution.
 
-## Unreleased: checkout bin/clot only
+## Document and compare APIs
 
-Check the local build with `bin/clot --version`. Its [command and output behavior](migration.md#compare-command-behavior) also differs from published v0.3.0.
-
-From the Clot repository root, substitute paths to your files:
+Use [names.clot](language.md) for the documentation examples. For the comparison, supply the old and new files in that order:
 
 ```sh
-bin/clot doc names.clot --search names --json
-bin/clot doc names.clot --check --coverage
-bin/clot doc names.clot --html
-bin/clot doc names.clot --test
-bin/clot diff before.clot after.clot
+clot doc names.clot --search names --json
+clot doc names.clot --check --coverage
+clot doc names.clot --html
+clot doc names.clot --test
+clot diff before.clot after.clot
 ```
 
-Search public signatures by name or type. Check for missing descriptions with `--check`; `--coverage` counts documented functions. HTML goes to stdout. `--test` executes inline tests. Review the suggested version bump against actual behavior: a signature comparison cannot prove output parity. On v0.3.0, `doc` and `diff` are task names, not built-ins.
+By default, `clot doc` reads `tasks.clot`. Search public functions and `main` by signature, type or description. Check for missing descriptions with `--check`; `--coverage` counts documented functions. HTML goes to stdout. `--test` executes inline tests. Review the suggested version bump against actual behavior: a signature comparison cannot prove output parity. Use `clot diff before.clot after.clot --json` for machine-readable changes and the bump suggestion.
