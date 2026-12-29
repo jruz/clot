@@ -1,7 +1,7 @@
 namespace clot
 
 @derive(Copy)
-priv enum ProcessMode { Exec, Capture, CaptureIn }
+priv enum ProcessMode { Exec, Inherit, Capture, CaptureIn }
 
 priv struct Command {
     id: Token,
@@ -43,10 +43,18 @@ priv fn argv_command(m: Module, value: Value, at: u64) -> Command fails { Diagno
     Command { id, args }
 }
 
-priv fn run_process(cmd: std.sys.Command, stdin: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
-    if stdin.is_empty() { return std.sys.Process.run_status(cmd)? }
+priv fn run_process(cmd: std.sys.Command, command: Command) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    if command.mode is .Inherit {
+        let options = std.sys.SpawnOptions {
+            stdin: .Inherit, stdout: .Inherit, stderr: .Inherit,
+            own_group: false, reset_sigpipe: true,
+        }
+        let child = std.sys.spawn_io(cmd, options)?
+        return child.close()?
+    }
+    if command.stdin.is_empty() { return std.sys.Process.run_status(cmd)? }
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
-    child.write_all(stdin) catch {
+    child.write_all(command.stdin) catch {
         std.sys.IoError { kind: .BrokenPipe, .. } => { return child.close()? },
         err => {
             child.abort()
@@ -73,7 +81,7 @@ priv fn execute(command: Command, effects: Effects, mut stack: Vec<Value>) -> Va
         fail problem(command.id, "unmocked command: ${command.id.text}; mock it or pass --allow ${command.id.text}")
     }
     let at = command.id.at
-    let output = run_process(cmd, command.stdin) catch {
+    let output = run_process(cmd, command) catch {
         std.sys.IoError { kind: .TimedOut, .. } => { fail Raised { value: invalid("${command.id.text} timed out", at) } },
         std.sys.IoError { .. } => { fail Raised { value: invalid("could not execute ${command.id.text}", at) } },
     }
@@ -83,13 +91,14 @@ priv fn execute(command: Command, effects: Effects, mut stack: Vec<Value>) -> Va
 priv fn process_response(command: Command, output: std.sys.Output, mocked: bool) -> Value needs { std.sys.Stdio } fails { Diagnostic, Raised } {
     let name = command.id.text.clone()
     let message = match output.status {
-        .Code(code) if !(command.mode is .Exec) => {
+        .Code(code) if command.mode is .Capture || command.mode is .CaptureIn => {
             let fields: Map<str, Value> = Map.new()
             fields.insert("status", .Number(std.json.Number { text: "$code" }))
             fields.insert("stdout", .Text(output.stdout.clone()))
             fields.insert("stderr", .Text(output.stderr.clone()))
             return .Record(fields)
         },
+        .Code(0) if command.mode is .Inherit => { return .Text("") },
         .Code(0) => {
             if !mocked && !output.stderr.is_empty() {
                 std.sys.Stdio.write_err_bytes(output.stderr) catch {
