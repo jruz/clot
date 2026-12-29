@@ -24,12 +24,25 @@ priv fn system_inputs(args: Vec<str>) -> Option<SystemInputs> needs { std.sys.En
     .Some(inputs)
 }
 
-priv enum SystemOp { ReadFile, WriteFile, Join, Parent, Env, EnvConfig { schema: str }, Cli { schema: str } }
+priv enum SystemOp {
+    ReadFile, WriteFile, ListDir, WalkFiles, IsFile, IsDir, Exists, CreateDirAll,
+    Join, Parent, Name, Stem, Extension,
+    Env, EnvConfig { schema: str }, Cli { schema: str },
+}
 
 priv fn system_builtin(id: str) -> Option<SystemOp> {
     match id {
         "read_file" => .Some(.ReadFile),
         "write_file" => .Some(.WriteFile),
+        "list_dir" => .Some(.ListDir),
+        "walk_files" => .Some(.WalkFiles),
+        "is_file" => .Some(.IsFile),
+        "is_dir" => .Some(.IsDir),
+        "path_exists" => .Some(.Exists),
+        "create_dir_all" => .Some(.CreateDirAll),
+        "path_name" => .Some(.Name),
+        "path_stem" => .Some(.Stem),
+        "path_extension" => .Some(.Extension),
         "path_join" => .Some(.Join),
         "path_parent" => .Some(.Parent),
         "env" => .Some(.Env),
@@ -57,12 +70,52 @@ priv fn system_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token, op: Sy
         require_type(t, expression(mut p, mut m, mut b)?, "String")?
     }
     expect(mut p, ")")?
-    let ty = match op { .Join => "String", .WriteFile => "Result<()>", _ => "Result<String>" }
+    let ty = match op {
+        .Join | .Extension => "String",
+        .ListDir | .WalkFiles => "Result<List<String>>",
+        .IsFile | .IsDir | .Exists => "Result<Bool>",
+        .WriteFile | .CreateDirAll => "Result<()>",
+        _ => "Result<String>",
+    }
     instruction(mut b, t, ty, .System(op.clone()))
 }
 
+priv fn directory_paths(root: str, recursive: bool, at: u64) -> Value needs { std.sys.Fs } fails { NotFound } {
+    let pending: Vec<str> = [root.clone()]
+    let paths: Vec<Value> = []
+    while !pending.is_empty() {
+        let dir = pending.pop()?
+        let entries = std.sys.Fs.list(dir) catch {
+            std.sys.IoError { .. } => { return invalid("cannot list directory: $dir", at) },
+        }
+        for entry in entries {
+            let path = std.path.join(dir, entry.name)
+            if !recursive || entry.kind is .File {
+                paths.push(.Text(path))
+            } else if entry.kind is .Dir {
+                pending.push(move path)
+            }
+        }
+    }
+    .List(paths)
+}
+
+priv fn path_component(op: SystemOp, path: str, at: u64) -> Value {
+    let name = std.path.file_name(path) catch {
+        NotFound { .. } => { return invalid("path has no file name: $path", at) },
+    }
+    if op is .Stem && std.path.extension_view(name) is .Some(ext) {
+        return .Text(name[0..name.len()-ext.len()-1].clone())
+    }
+    .Text(name)
+}
+
 priv fn system_value(m: Module, op: SystemOp, mut stack: Vec<Value>, effects: Effects, at: u64) -> Value needs { std.sys.Fs } fails { Diagnostic, NotFound } {
-    if effects.testing && (op is .ReadFile || op is .WriteFile) {
+    let accesses_files = match op {
+        .ReadFile | .WriteFile | .ListDir | .WalkFiles | .IsFile | .IsDir | .Exists | .CreateDirAll => true,
+        _ => false,
+    }
+    if effects.testing && accesses_files {
         fail Diagnostic { at, message: "file access disabled in tests" }
     }
     match op {
@@ -71,6 +124,36 @@ priv fn system_value(m: Module, op: SystemOp, mut stack: Vec<Value>, effects: Ef
         .Join => {
             let child = as_text(stack.pop()?, at)?
             .Text(std.path.join(as_text(stack.pop()?, at)?, child))
+        },
+        .Name | .Stem => path_component(op, as_text(stack.pop()?, at)?, at),
+        .Extension => {
+            let path = as_text(stack.pop()?, at)?
+            match std.path.extension_view(path) {
+                .Some(ext) => .Text(ext.to_owned()),
+                .None => .Text(""),
+            }
+        },
+        .ListDir | .WalkFiles => directory_paths(as_text(stack.pop()?, at)?, op is .WalkFiles, at)?,
+        .IsFile | .IsDir => {
+            let path = as_text(stack.pop()?, at)?
+            let info = std.sys.Fs.stat(path) catch {
+                std.sys.IoError { .. } => { return invalid("cannot inspect path: $path", at) },
+            }
+            .Bool(if op is .IsFile { info.kind is .File } else { info.kind is .Dir })
+        },
+        .Exists => {
+            let path = as_text(stack.pop()?, at)?
+            let exists = std.sys.Fs.exists(path) catch {
+                std.sys.IoError { .. } => { return invalid("cannot check path: $path", at) },
+            }
+            .Bool(exists)
+        },
+        .CreateDirAll => {
+            let path = as_text(stack.pop()?, at)?
+            std.sys.Fs.make_dir_all(path) catch {
+                std.sys.IoError { .. } => { return invalid("cannot create directory: $path", at) },
+            }
+            .Unit
         },
         .Parent => {
             let arg = as_text(stack.pop()?, at)?

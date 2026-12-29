@@ -1,10 +1,12 @@
 namespace clot
 
 @derive(Copy)
-priv enum TextStage { Trim, Split, Join, Contains, StartsWith, EndsWith, Replace }
+priv enum TextStage { Trim, Lowercase, Sort, Split, Join, Contains, StartsWith, EndsWith, Replace }
 
 priv fn text_stage(id: str) -> Option<TextStage> {
     match id {
+        "lowercase" => .Some(.Lowercase),
+        "sort" => .Some(.Sort),
         "trim" => .Some(.Trim),
         "split" => .Some(.Split),
         "join" => .Some(.Join),
@@ -17,8 +19,8 @@ priv fn text_stage(id: str) -> Option<TextStage> {
 }
 
 priv fn text_transform(mut p: Parser, mut m: Module, mut b: Block, t: Token, input: str, op: TextStage) -> str fails { Diagnostic } {
-    require_type(t, input, if op is .Join { "List<String>" } else { "String" })?
-    let count: u64 = match op { .Trim => 0, .Replace => 2, _ => 1 }
+    require_type(t, input, if op is .Join || op is .Sort { "List<String>" } else { "String" })?
+    let count: u64 = match op { .Trim | .Lowercase | .Sort => 0, .Replace => 2, _ => 1 }
     let parens = accept(mut p, "(")
     for i in 0..count {
         if parens && i > 0 { expect(mut p, ",")? }
@@ -28,36 +30,44 @@ priv fn text_transform(mut p: Parser, mut m: Module, mut b: Block, t: Token, inp
     }
     if parens { expect(mut p, ")")? }
     let output = match op {
-        .Trim | .Join | .Replace => "String",
-        .Split => "List<String>",
+        .Trim | .Lowercase | .Join | .Replace => "String",
+        .Split | .Sort => "List<String>",
         .Contains | .StartsWith | .EndsWith => "Bool",
     }
     instruction(mut b, t, output, .TextStage(op))
 }
 
+priv fn text_parts(list: Value, at: u64) -> Vec<str> fails { Diagnostic } {
+    let .List(items) = list else { fail Diagnostic { at, message: "expected list" } }
+    let parts: Vec<str> = []
+    for item in items { parts.push(as_text(item, at)?) }
+    parts
+}
+
 priv fn apply_text(op: TextStage, mut stack: Vec<Value>, at: u64) -> Value fails { Diagnostic, NotFound } {
-    let last = as_text(stack.pop()?, at)?
+    let last = stack.pop()?
     match op {
-        .Trim => .Text(last.trim()),
-        .Join => {
-            let .List(items) = stack.pop()? else { fail Diagnostic { at, message: "expected list" } }
-            let parts: Vec<str> = []
-            for item in items { parts.push(as_text(item, at)?) }
-            .Text(std.text.join(parts, last))
+        .Trim => .Text(as_text(last, at)?.trim()),
+        .Lowercase => .Text(std.text.lower(as_text(last, at)?)),
+        .Join => .Text(std.text.join(text_parts(stack.pop()?, at)?, as_text(last, at)?)),
+        .Sort => {
+            let parts = text_parts(last, at)?
+            parts.sort()
+            .List(parts.map { part => Value.Text(part.clone()) })
         },
-        .Contains => .Bool(as_text(stack.pop()?, at)?.contains(last)),
-        .StartsWith => .Bool(as_text(stack.pop()?, at)?.starts_with(last)),
-        .EndsWith => .Bool(as_text(stack.pop()?, at)?.ends_with(last)),
+        .Contains => .Bool(as_text(stack.pop()?, at)?.contains(as_text(last, at)?)),
+        .StartsWith => .Bool(as_text(stack.pop()?, at)?.starts_with(as_text(last, at)?)),
+        .EndsWith => .Bool(as_text(stack.pop()?, at)?.ends_with(as_text(last, at)?)),
         .Split => {
             let input = as_text(stack.pop()?, at)?
             let items: Vec<Value> = []
-            for item in input.split(last) { items.push(.Text(item.clone())) }
+            for item in input.split(as_text(last, at)?) { items.push(.Text(item.clone())) }
             .List(items)
         },
         .Replace => {
             let pattern = as_text(stack.pop()?, at)?
             let input = as_text(stack.pop()?, at)?
-            .Text(input.replace(pattern, last))
+            .Text(input.replace(pattern, as_text(last, at)?))
         },
     }
 }
