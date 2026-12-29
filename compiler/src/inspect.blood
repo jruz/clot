@@ -143,8 +143,10 @@ priv fn inspect_block(mut plan: Inspection, graph: Linker, b: Block, move locals
                 note(mut plan, graph, at, "EXEC", cmd.id.text)
                 .Unit
             },
-            .Argv(mode) => {
-                if mode is .CaptureIn { let _ = stack.pop()?; let _ = stack.pop()? }
+            .Argv { mode, scope } => {
+                if scope is .WithEnv { let _ = stack.pop()? }
+                if mode is .CaptureIn { let _ = stack.pop()? }
+                if !(scope is .Plain) { let _ = stack.pop()? }
                 let name = if stack.pop()? is .List(items) && !items.is_empty() { target(items[0]) } else { "<dynamic>" }
                 note(mut plan, graph, at, "EXEC", name)
                 .Unit

@@ -131,12 +131,14 @@ priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: 
                 for _ in fields { let _ = stack.pop()? }
                 stack.push(.Record(record))
             },
-            .Argv(mode) => {
+            .Argv { mode, scope } => {
+                let env = if scope is .WithEnv { environment_overrides(stack.pop()?, at)? } else { Map.new() }
                 let stdin = if mode is .CaptureIn { as_text(stack.pop()?, at)? } else { "" }
-                let cwd = if mode is .CaptureIn { as_text(stack.pop()?, at)? } else { "" }
+                let cwd = if scope is .Plain { "" } else { as_text(stack.pop()?, at)? }
                 let cmd = argv_command(m, stack.pop()?, at)?
                 cmd.mode = mode
                 cmd.cwd = cwd
+                cmd.env = env
                 cmd.stdin = stdin
                 run_command(cmd, effects, mut stack)?
             },

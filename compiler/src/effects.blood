@@ -3,12 +3,16 @@ namespace clot
 @derive(Copy)
 priv enum ProcessMode { Exec, Inherit, Capture, CaptureIn }
 
+@derive(Copy)
+priv enum ProcessScope { Plain, Cwd, WithEnv }
+
 priv struct Command {
     id: Token,
     args: Vec<str>,
     count: u64 = 0,
     mode: ProcessMode = .Exec,
     cwd: str = "",
+    env: Map<str, str> = Map.new(),
     stdin: str = "",
 }
 
@@ -23,6 +27,7 @@ priv fn process_type(mut m: Module) {
 
 priv struct Effects {
     testing: bool,
+    inherited: Vec<(str, str)>,
     overrides: Substitutions = Substitutions {},
     rules: Vec<FunctionMock> = [],
     calls: Vec<Invocation> = [],
@@ -41,6 +46,40 @@ priv fn argv_command(m: Module, value: Value, at: u64) -> Command fails { Diagno
     let args: Vec<str> = []
     for i in 1..items.len() { args.push(as_text(items[i], at)?) }
     Command { id, args }
+}
+
+priv fn inherited_environment(m: Module) -> Vec<(str, str)> needs { std.sys.Env } {
+    if !m.uses_child_env { return [] }
+    let entries: Vec<(str, str)> = []
+    for (key, value) in std.sys.Env.vars() {
+        if key == "BLOOD_PROFILE_STATS_FD" || key == "BLOOD_PROFILE_ALLOC_SITES" || key == "BLOOD_PROFILE_STATS_PPID" { continue }
+        entries.push((key.clone(), value.clone()))
+    }
+    entries
+}
+
+priv fn environment_overrides(value: Value, at: u64) -> Map<str, str> fails { Diagnostic } {
+    let .List(items) = value else { fail Diagnostic { at, message: "expected List<String>" } }
+    let overrides: Map<str, str> = Map.new()
+    for item in items {
+        let entry = as_text(item, at)?
+        let split = entry.find("=") ?? 0
+        if split == 0 || entry.contains("\x00") {
+            fail Diagnostic { at, message: "expected NAME=VALUE without NUL in command environment" }
+        }
+        overrides.insert(entry[0..split].clone(), entry[split+1..entry.len()].clone())
+    }
+    overrides
+}
+
+priv fn child_environment(inherited: Vec<(str, str)>, overrides: Map<str, str>) -> Vec<str> {
+    let entries: Vec<str> = []
+    for (key, value) in inherited {
+        if overrides.contains(key) { continue }
+        entries.push("$key=$value")
+    }
+    overrides.for_each { key, value => entries.push("$key=$value") }
+    entries
 }
 
 priv fn run_process(cmd: std.sys.Command, command: Command) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
@@ -81,6 +120,7 @@ priv fn execute(command: Command, effects: Effects, mut stack: Vec<Value>) -> Va
         fail problem(command.id, "unmocked command: ${command.id.text}; mock it or pass --allow ${command.id.text}")
     }
     let at = command.id.at
+    if !command.env.is_empty() { cmd.env = .Some(child_environment(effects.inherited, command.env)) }
     let output = run_process(cmd, command) catch {
         std.sys.IoError { kind: .TimedOut, .. } => { fail Raised { value: invalid("${command.id.text} timed out", at) } },
         std.sys.IoError { .. } => { fail Raised { value: invalid("could not execute ${command.id.text}", at) } },

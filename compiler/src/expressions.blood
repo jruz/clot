@@ -135,17 +135,31 @@ priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagn
     if t.text == "exec" || t.text == "inherit" || t.text == "capture" || t.text == "capture_in" {
         expect(mut p, "(")?
         expected_expression(mut p, mut m, mut b, "List<String>")?
-        if t.text == "capture_in" {
+        let mode: ProcessMode = match t.text {
+            "exec" => .Exec,
+            "inherit" => .Inherit,
+            "capture_in" => .CaptureIn,
+            _ => .Capture,
+        }
+        let scope: ProcessScope = .Plain
+        if mode is .CaptureIn || peek(p).text == "," {
             expect(mut p, ",")?
             expected_expression(mut p, mut m, mut b, "String")?
-            expect(mut p, ",")?
-            expected_expression(mut p, mut m, mut b, "String")?
+            scope = .Cwd
+            if mode is .CaptureIn {
+                expect(mut p, ",")?
+                expected_expression(mut p, mut m, mut b, "String")?
+            }
+            if accept(mut p, ",") {
+                expected_expression(mut p, mut m, mut b, "List<String>")?
+                scope = .WithEnv
+                m.uses_child_env = true
+            }
         }
         expect(mut p, ")")?
         b.fallible = true
-        if t.text == "exec" { return instruction(mut b, t, "String", .Argv(.Exec)) }
-        if t.text == "inherit" { return instruction(mut b, t, "String", .Argv(.Inherit)) }
-        return instruction(mut b, t, "ProcessOutput", .Argv(if t.text == "capture_in" { .CaptureIn } else { .Capture }))
+        let result = if mode is .Exec || mode is .Inherit { "String" } else { "ProcessOutput" }
+        return instruction(mut b, t, result, .Argv { mode, scope })
     }
     if http_builtin(t.text) is .Some(method) { return http_expr(mut p, mut m, mut b, t, method)? }
     if system_builtin(t.text) is .Some(op) { return system_expr(mut p, mut m, mut b, t, op)? }

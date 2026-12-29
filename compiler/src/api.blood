@@ -96,7 +96,7 @@ priv fn api_text(api: PublicApi, coverage: bool, check: bool) -> str {
     text
 }
 
-priv fn doc_command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, std.sys.Process, std.tasks.Tasks, Transport } fails { std.sys.IoError } {
+priv fn doc_command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, std.sys.Process, std.sys.Env, std.tasks.Tasks, Transport } fails { std.sys.IoError } {
     let usage = "usage: clot doc [FILE] [--json|--html|--test] [--check] [--coverage] [--search TEXT]"
     let file = ""
     let query = ""
