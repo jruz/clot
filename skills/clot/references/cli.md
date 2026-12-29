@@ -67,6 +67,9 @@ clot doc names.clot --check --coverage
 clot doc names.clot --html
 clot doc names.clot --test
 clot diff before.clot after.clot
+clot graph tasks.clot --json
 ```
+
+`clot graph` lists linked functions without running them. Each `path::name` definition has direct `dependencies`, reverse `callers`, and individual `calls`. Check `unknown` before treating a function with no dependencies as a pure leaf. Offsets are file-local UTF-8 bytes, from `fn` to just after the closing brace.
 
 By default, `clot doc` reads `tasks.clot`. Search public functions and `main` by signature, type or description. Check for missing descriptions with `--check`; `--coverage` counts documented functions. HTML goes to stdout. `--test` executes inline tests. Review the suggested version bump against actual behavior: a signature comparison cannot prove output parity. Use `clot diff before.clot after.clot --json` for machine-readable changes and the bump suggestion.

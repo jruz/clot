@@ -1,0 +1,98 @@
+namespace clot
+
+@derive(std.Json)
+priv struct CallSite { at: u64, target: str }
+
+@derive(std.Json)
+priv struct UnknownEdge { at: u64, kind: str }
+
+@derive(std.Json)
+priv struct Definition {
+    id: str,
+    path: str,
+    start: u64,
+    end: u64,
+    calls: Vec<CallSite> = [],
+    dependencies: Vec<str> = [],
+    callers: Vec<str> = [],
+    unknown: Vec<UnknownEdge> = [],
+}
+
+@derive(std.Json)
+priv struct DefinitionGraph { definitions: Vec<Definition> = [] }
+
+priv struct FunctionRef { id: str, file: u64 }
+
+priv fn index_calls(mut def: Definition, block: Block, base: u64, ids: Map<str, FunctionRef>) {
+    for expr in block.ops {
+        let at = expr.at - base
+        match expr.op {
+            .Call(key) => {
+                if ids.get_view(key) is .Some(symbol) {
+                    def.calls.push(CallSite { at, target: symbol.id.clone() })
+                    if !def.dependencies.contains(symbol.id) { def.dependencies.push(symbol.id.clone()) }
+                } else { def.unknown.push(UnknownEdge { at, kind: "unresolved" }) }
+            },
+            .Match(arms) => { for arm in arms { index_calls(mut def, arm.body, base, ids) } },
+            .Transform(closure) => index_calls(mut def, closure.body, base, ids),
+            .Mock { body, .. } => index_calls(mut def, body, base, ids),
+            .External { .. } | .Argv { .. } => def.unknown.push(UnknownEdge { at, kind: "process" }),
+            .Http { .. } => def.unknown.push(UnknownEdge { at, kind: "http" }),
+            .Read | .Print => def.unknown.push(UnknownEdge { at, kind: "stdio" }),
+            .System(builtin) => match builtin {
+                .Join | .Parent | .Name | .Stem | .Extension => {},
+                _ => def.unknown.push(UnknownEdge { at, kind: "system" }),
+            },
+            _ => {},
+        }
+    }
+}
+
+priv fn definition_graph(graph: Linker) -> DefinitionGraph {
+    let ids: Map<str, FunctionRef> = Map.new()
+    for key in graph.program.signatures.keys_view() {
+        let .Some(f) = graph.program.signatures.get_view(key) else { continue }
+        for i in 0..graph.sources.len() {
+            let file = graph.sources[i]
+            if f.declaration < file.start || f.end > file.start + file.source.len() { continue }
+            ids.insert(key.clone(), FunctionRef { id: "${file.path}::${source_name(key)}", file: i })
+            break
+        }
+    }
+    let result = DefinitionGraph {}
+    let reverse: Map<str, Vec<str>> = Map.new()
+    for key in ids.keys_view() {
+        let .Some(f) = graph.program.signatures.get_view(key) else { continue }
+        let .Some(symbol) = ids.get_view(key) else { continue }
+        let file = graph.sources[symbol.file]
+        let def = Definition { id: symbol.id.clone(), path: file.path.clone(), start: f.declaration - file.start, end: f.end - file.start }
+        if graph.program.routines.get_view(key) is .Some(body) {
+            index_calls(mut def, body, file.start, ids)
+        } else { def.unknown.push(UnknownEdge { at: def.start, kind: "missing body" }) }
+        def.dependencies.sort()
+        for target in def.dependencies {
+            let callers = reverse.remove(target).unwrap_or([])
+            callers.push(def.id.clone())
+            reverse.insert(target.clone(), callers)
+        }
+        result.definitions.push(def)
+    }
+    for def in mut result.definitions {
+        if reverse.remove(def.id) is .Some(callers) {
+            callers.sort()
+            def.callers = callers
+        }
+    }
+    result
+}
+
+priv fn graph_command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.len() != 3 || args[2] != "--json" {
+        std.sys.Stdio.eprintln("usage: clot graph FILE --json")
+        return 1
+    }
+    let .Some(source) = read_source(args[1]) else { return 1 }
+    let .Some(graph) = linked_source(args[1], source, false) else { return 1 }
+    std.sys.Stdio.write_out("${std.json.encode(definition_graph(graph))}\n")?
+    0
+}

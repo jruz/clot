@@ -21,6 +21,7 @@
       <a class="index__link" href="#migration">Migration</a>
       <strong class="index__group">Public APIs</strong>
       <a class="index__link" href="#doc">doc</a>
+      <a class="index__link" href="#graph">graph</a>
       <a class="index__link" href="#diff">diff</a>
     </nav>
     <main id="top">
@@ -181,6 +182,11 @@ clot doc tasks.clot --test</code></pre>
           <dt><code>--test</code></dt>
           <dd>Execute inline tests. Requires at least one test and accepts no other options.</dd>
         </dl>
+      </section>
+      <section id="graph">
+        <h2>graph</h2>
+        <pre><code>clot graph tasks.clot --json</code></pre>
+        <p>Inspect linked functions without running them. Each <code>path::name</code> definition lists direct dependencies, callers and call sites. Check <code>unknown</code> for edges outside the graph, such as child processes. Source offsets count UTF-8 bytes from the start of each file; ends are exclusive.</p>
       </section>
       <section id="diff">
         <h2>diff</h2>

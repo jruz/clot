@@ -136,6 +136,7 @@ priv fn skip_body(mut p: Parser) -> u64 fails { Diagnostic } {
 }
 
 priv fn signature(mut p: Parser) -> Signature fails { Diagnostic } {
+    let declaration = p.tokens[p.index-1].at
     let id = name(mut p)?
     expect(mut p, "(")?
     let params: Vec<Parameter> = []
@@ -162,7 +163,8 @@ priv fn signature(mut p: Parser) -> Signature fails { Diagnostic } {
         output = .Some(ty)
         if fallible { expect(mut p, ">")? }
     }
-    Signature { id, params, output, result, start: skip_body(mut p)? }
+    let start = skip_body(mut p)?
+    Signature { id, params, output, result, start, declaration, end: p.tokens[p.index-1].at + 1 }
 }
 
 priv fn routine(mut p: Parser, mut m: Module, move f: Signature) fails { Diagnostic } {
