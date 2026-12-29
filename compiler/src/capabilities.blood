@@ -27,9 +27,9 @@ priv fn add_capability(mut names: Vec<str>, name: str) {
 
 priv fn capability(op: Op) -> Option<str> {
     match op {
-        .External { .. } | .Argv { .. } => .Some("process"),
+        .External { .. } | .Argv { .. } | .Exit => .Some("process"),
         .Http { .. } => .Some("http"),
-        .Read | .Print => .Some("stdio"),
+        .Read | .Print | .Eprint => .Some("stdio"),
         .System(builtin) => match builtin {
             .Join | .Parent | .Name | .Stem | .Extension => .None,
             .CpuCount => .Some("system"),

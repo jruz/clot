@@ -150,6 +150,12 @@ priv fn inspect_block(mut plan: Inspection, graph: Linker, b: Block, move locals
             .System(op) => inspect_system(mut plan, graph, at, op, mut stack)?,
             .Http(op) => { inspect_http(mut plan, graph, at, op, mut stack)?; .Unit },
             .Print => { let _ = stack.pop()?; note(mut plan, graph, at, "OUTPUT", "stdout"); .Unit },
+            .Eprint => { let _ = stack.pop()?; note(mut plan, graph, at, "OUTPUT", "stderr"); .Unit },
+            .Exit => {
+                let code = stack.pop()?
+                note(mut plan, graph, at, "EXIT", if code is .Number(n) { n.text.clone() } else { "<dynamic>" })
+                .Unit
+            },
             .Read => { note(mut plan, graph, at, "INPUT", "stdin"); .Unit },
             .TextStage(op) => {
                 let count = 1 + text_arg_count(op)

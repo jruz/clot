@@ -28,13 +28,20 @@ priv fn run_tests(tests: Module, sources: Vec<SourceFile>, allowed: Vec<str>, co
 
 priv fn run_case(m: Module, item: Case, allowed: Vec<str>, hits: Hits, cpu_count: u64) needs { std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
     let effects = Effects { testing: true, inherited: if allowed.is_empty() { [] } else { inherited_environment(m) }, overrides: item.overrides.clone(), system: SystemInputs { cpu_count }, allowed: allowed.clone(), mocks: item.mocks.clone(), http: item.http.clone() }
-    let result = evaluate(m, item.block, Map.new(), mut effects, hits, 0)?
+    let result = evaluate(m, item.block, Map.new(), mut effects, hits, 0) catch {
+        ScriptExit { at, .. } => { fail Diagnostic { at, message: "cannot exit during a test" } },
+        _ => ?,
+    }
     if result is .Err { at, message, .. } { fail Diagnostic { at, message: message.clone() } }
 }
 
-priv fn finish_result(value: Value, sources: Vec<SourceFile>, at: u64) -> u8 needs { std.sys.Stdio } fails { Diagnostic } {
+priv fn run_entry(graph: Linker, body: Block, move locals: Map<str, Value>, mut effects: Effects, at: u64) -> u8 needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
+    let value = evaluate(graph.program, body, move locals, mut effects, Hits {}, 0) catch {
+        ScriptExit { code, .. } => { return code },
+        _ => ?,
+    }
     if value is .Err { at: origin, message, exit_code } {
-        report_linked(sources, Diagnostic { at: origin, message: message.clone() })
+        report_linked(graph.sources, Diagnostic { at: origin, message: message.clone() })
         return exit_code
     }
     if value is .Unit { return 0 }
@@ -48,6 +55,5 @@ priv fn run_main(graph: Linker, end: u64, inputs: SystemInputs) -> u8 needs { st
     let .Some(signature) = graph.program.signatures.get_view("main") else { fail Diagnostic { at: end, message: "missing main" } }
     let locals = if signature.params.is_empty() { Map.new() } else { bind_arguments(graph.program, signature, inputs.args)? }
     let effects = Effects { testing: false, inherited: inherited_environment(graph.program), system: inputs.clone() }
-    let result = evaluate(graph.program, entry, move locals, mut effects, Hits {}, 0)?
-    finish_result(result, graph.sources, 0)?
+    run_entry(graph, entry, move locals, mut effects, 0)?
 }

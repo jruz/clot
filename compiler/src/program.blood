@@ -31,7 +31,7 @@ priv enum Op {
     System { builtin: SystemOp },
     List { count: u64 }, Transform { closure: Closure }, TextStage { stage: TextStage },
     Int { value: u64 }, Bool { value: bool }, Compare { negate: bool }, Order { greater: bool },
-    Read, Print, Fail, ParseIp, Lines, Words, First, Last, Equal, IsErr,
+    Read, Print, Eprint, Exit, Fail, ParseIp, Lines, Words, First, Last, Equal, IsErr,
 }
 priv struct Expr { at: u64, ty: str, op: Op }
 priv struct Block {

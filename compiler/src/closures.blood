@@ -30,7 +30,7 @@ priv fn transform(mut p: Parser, mut m: Module, mut b: Block, t: Token, input: s
     instruction(mut b, t, if filter { input.clone() } else { "List<$output>" }, .Transform(closure))
 }
 
-priv fn apply_transform(m: Module, closure: Closure, mut stack: Vec<Value>, locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, Raised, NotFound } {
+priv fn apply_transform(m: Module, closure: Closure, mut stack: Vec<Value>, locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, Raised, NotFound, ScriptExit } {
     let at = closure.parameter.id.at
     let jobs = if closure.tasks is .Some(options) { job_count(stack.pop()?, options.limit_at)? } else { 1 }
     let .List(items) = stack.pop()? else { fail Diagnostic { at, message: "expected list" } }

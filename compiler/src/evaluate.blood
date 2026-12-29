@@ -1,8 +1,19 @@
 namespace clot
 
+@derive(Copy)
+priv struct ScriptExit { at: u64, code: u8 }
+
+priv fn exit_code(value: Value, at: u64) -> u8 fails { Diagnostic } {
+    let error = Diagnostic { at, message: "expected an exit status from 0 to 255" }
+    let .Number(n) = value else { fail error }
+    let code = std.num.parse_u64(n.text) catch { _ => { fail error } }
+    if code > 255 { fail error }
+    code.to_u8()
+}
+
 priv struct Raised { value: Value }
 
-priv fn evaluate(m: Module, b: Block, move locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
+priv fn evaluate(m: Module, b: Block, move locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { ScriptExit, Diagnostic } {
     eval_ops(m, b, mut locals, mut effects, hits, depth) catch {
         Raised { value } => value,
         NotFound { .. } => { fail Diagnostic { at: 0, message: "missing operand" } },
@@ -10,7 +21,7 @@ priv fn evaluate(m: Module, b: Block, move locals: Map<str, Value>, mut effects:
     }
 }
 
-priv fn call(m: Module, id: str, mut stack: Vec<Value>, mut effects: Effects, hits: Hits, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, NotFound } {
+priv fn call(m: Module, id: str, mut stack: Vec<Value>, mut effects: Effects, hits: Hits, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { ScriptExit, Diagnostic, NotFound } {
     if depth >= 128 { fail Diagnostic { at, message: "call depth exceeded" } }
     let .Some(f) = m.signatures.get_view(id) else { fail Diagnostic { at, message: "unknown function $id" } }
     let .Some(body) = m.routines.get_view(id) else { fail Diagnostic { at, message: "missing function body" } }
@@ -40,7 +51,7 @@ priv fn match_key(input: Value) -> str {
     match input { .Text(_) | .Bool(_) => display(input), .Variant { tag, .. } => tag.clone(), _ => "" }
 }
 
-priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Raised, Diagnostic, NotFound } {
+priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { ScriptExit, Raised, Diagnostic, NotFound } {
     let key = match_key(input)
     for arm in arms {
         if !arm.keys.is_empty() && !arm.keys.contains(key) { continue }
@@ -61,7 +72,7 @@ priv fn run_command(cmd: Command, effects: Effects, mut stack: Vec<Value>) needs
     stack.push(value)
 }
 
-priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Raised, Diagnostic, NotFound } {
+priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { ScriptExit, Raised, Diagnostic, NotFound } {
     let stack: Vec<Value> = []
     for expr in b.ops {
         let at = expr.at
@@ -150,6 +161,16 @@ priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: 
             },
             .Read => stack.push(read_value(at)?),
             .Fail => { fail Raised { value: invalid(as_text(stack.pop()?, at)?, at) } },
+            .Exit => {
+                fail ScriptExit { at, code: exit_code(stack.pop()?, at)? }
+            },
+            .Eprint => {
+                let text = as_text(stack.pop()?, at)?
+                std.sys.Stdio.write_err_bytes(text) catch {
+                    std.sys.IoError { .. } => { fail Diagnostic { at, message: "cannot write stderr" } },
+                }
+                stack.push(.Unit)
+            },
             .Print => {
                 print_value(as_text(stack.pop()?, at)?, at)?
                 stack.push(.Unit)

@@ -161,10 +161,22 @@ priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagn
         let result = if mode is .Exec || mode is .Inherit { "String" } else { "ProcessOutput" }
         return instruction(mut b, t, result, .Argv { mode, scope })
     }
+    if t.text == "exit" || t.text == "eprint" {
+        expect(mut p, "(")?
+        let input = expression(mut p, mut m, mut b)?
+        expect(mut p, ")")?
+        return script_sink(mut b, t, input)?
+    }
     if http_builtin(t.text) is .Some(method) { return http_expr(mut p, mut m, mut b, t, method)? }
     if system_builtin(t.text) is .Some(op) { return system_expr(mut p, mut m, mut b, t, op)? }
     if peek(p).text == "(" { fail problem(t, "unknown function: ${t.text}") }
     fail problem(t, "unknown binding or undeclared command: ${t.text}")
+}
+
+priv fn script_sink(mut b: Block, t: Token, input: str) -> str fails { Diagnostic } {
+    let exit = t.text == "exit"
+    require_type(t, input, if exit { "Int" } else { "String" })?
+    instruction(mut b, t, "()", if exit { .Exit } else { .Eprint })
 }
 
 priv fn stage(mut p: Parser, mut m: Module, mut b: Block, input: str) -> str fails { Diagnostic } {
@@ -189,6 +201,7 @@ priv fn stage(mut p: Parser, mut m: Module, mut b: Block, input: str) -> str fai
         json_schema(m, t, input, mut seen)?
         return instruction(mut b, t, "String", .Encode)
     }
+    if t.text == "exit" || t.text == "eprint" { return script_sink(mut b, t, input)? }
     if text_stage(t.text) is .Some(op) { return text_transform(mut p, mut m, mut b, t, input, op)? }
     require_type(t, input, "String")?
     if t.text == "lines" { return instruction(mut b, t, "List<String>", .Lines) }
