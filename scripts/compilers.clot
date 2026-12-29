@@ -1,0 +1,12 @@
+extern env
+extern cp
+extern mkdir
+
+fn main() {
+  let dirs = mkdir("-p", "tmp/bench/ocaml/tmp", "tmp/bench/ocaml/bin", "tmp/bench/blood/bin")
+  let ocaml = env("-C", "tmp/bench/ocaml", "make", "-f", "src/compiler.mk")
+  let rust = env("-C", "tmp/bench/rust", "cargo", "build", "--locked", "--release")
+  let ml = cp("tmp/bench/ocaml/bin/clot", "tmp/clot-ocaml")
+  let rs = cp("tmp/bench/rust/target/release/clot", "tmp/clot-rust")
+  cp("bin/clot", "tmp/clot-blood")
+}

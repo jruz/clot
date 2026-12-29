@@ -1,0 +1,48 @@
+extern env
+
+fn require(ok: Bool, message: String) -> Result<String> {
+  match ok {
+    true => "",
+    false => message | fail
+  }
+}
+
+fn check_mode(exe: String, mode: String) -> Result<String> {
+  let result = capture_in(["env", exe, mode, "tmp/formatted.clot"], ".", "192.0.2.1\n")
+  let success = require(result.status == 0, result.stderr)?
+  require(result.stdout | trim == "Other", [exe, mode, "expected Other"] | join " ")?
+}
+
+fn check_error(exe: String, source: String) -> Result<String> {
+  let saved = write_file("tmp/mistake.clot", source)?
+  let result = capture(["env", exe, "run", "tmp/mistake.clot"])
+  let rejected = require(result.status != 0, [exe, "accepted invalid source"] | join " ")?
+  let silent = require(result.stdout == "", result.stdout)?
+  [exe, result.stderr] | join ": "
+}
+
+fn check(exe: String, source: String) -> Result<String> {
+  let formatted = env(exe, "fmt", "tmp/compact.clot")
+  let saved = write_file("tmp/formatted.clot", formatted)?
+  let second = env(exe, "fmt", "tmp/formatted.clot")
+  let stable = require(second == formatted, [exe, "unstable formatting"] | join ": ")?
+  let equal = require(formatted == source, [exe, "format differs from typed-dns.clot"] | join ": ")?
+  let modes = ["run", "vm"] | map { mode => check_mode(exe, mode)? }
+  let mistakes = [
+    source | replace "| classify" "| clasify",
+    source | replace "| label" "| classify",
+    source | replace "Other => \"Other\"" "",
+    source | replace "100.64.0.2" "999.64.0.2",
+    source | replace "fn main()" "fn main("
+  ]
+  mistakes | map { mistake => check_error(exe, mistake)? } | join "\n"
+}
+
+fn main() {
+  let source = read_file("examples/typed-dns.clot")?
+  let compact = source | words | join " " | replace " | " "|"
+  let saved = write_file("tmp/compact.clot", compact)?
+  let diagnostics = ["tmp/clot-ocaml", "tmp/clot-rust", "tmp/clot-blood"]
+    | map { exe => check(exe, source)? | print }
+  env("./bin/clot", "run", "scripts/execution.clot", "--", "--compare")
+}

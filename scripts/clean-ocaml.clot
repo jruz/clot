@@ -1,0 +1,9 @@
+extern rm
+extern mkdir
+
+fn main() {
+  let objects = "/app/tmp/bench/ocaml/tmp"
+  let binaries = "/app/tmp/bench/ocaml/bin"
+  let cleared = rm("-rf", objects, binaries)
+  mkdir(objects, binaries)
+}

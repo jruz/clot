@@ -1,0 +1,112 @@
+extern env
+extern cc
+extern hyperfine
+extern time
+extern printf
+
+type Build { host: String, directory: String, clean: String, entry: String, command: String }
+type Timing { command: String, median: Number, max: Number }
+type Hyperfine { results: List<Timing> }
+
+fn require(ok: Bool, message: String) -> Result<String> {
+  match ok {
+    true => "",
+    false => message | fail
+  }
+}
+
+fn reject(exe: String, source: String) -> Result<String> {
+  let saved = write_file("tmp/invalid.clot", source)?
+  let result = capture(["env", exe, "tmp/invalid.clot"])
+  let rejected = require(result.status != 0, [exe, "accepted invalid source"] | join " ")?
+  let silent = require(result.stdout == "", result.stdout)?
+  require(result.stderr | contains "invalid.clot:", [exe, result.stderr] | join ": ")?
+}
+
+fn answer(binary: String, input: String, expected: String) -> Result<String> {
+  let result = capture_in(["env", binary], ".", [input, "\n"] | join "")
+  let success = require(result.status == 0, result.stderr)?
+  require(result.stdout | trim == expected, [binary, input, "expected", expected] | join " ")?
+}
+
+fn check(exe: String) -> Result<String> {
+  let source = read_file("examples/dns.clot")?
+  let typed = read_file("examples/typed-dns.clot")?
+  let invalid = [
+    source | replace "Other => \"Other\"" "",
+    source | replace "label | print" "classify | print",
+    source | replace "fn main()" "fn main(",
+    typed | replace "100.64.0.2" "999.64.0.2"
+  ] | map { program => reject(exe, program)? }
+  let changed = write_file("tmp/changed.clot", typed | replace "100.64.0.2" "192.0.2.1")?
+  let saved = write_file("tmp/changed.c", env(exe, "tmp/changed.clot"))?
+  let built = cc("-std=c11", "-O2", "tmp/changed.c", "-o", "tmp/changed")
+  let added = answer("tmp/changed", "192.0.2.1", "AdGuard")?
+  let removed = answer("tmp/changed", "100.64.0.2", "Other")?
+  let bad = capture_in(["env", "tmp/changed"], ".", "invalid\n")
+  let rejected = require(bad.status != 0, "accepted invalid address")?
+  env(exe, "test", "examples/ip-info.clot")
+}
+
+fn milliseconds(seconds: Number) -> Result<Number> {
+  let fixed = printf("%.6f", seconds | to json)
+  printf("%.3f", [fixed, "e3"] | join "") | from json
+}
+
+fn timings(path: String) -> Result<Hyperfine> {
+  read_file(path)? | from json
+}
+
+fn summarize(path: String) {
+  let data = timings(path)?
+  data.results | map { row => {
+    command: row.command
+    median_ms: milliseconds(row.median)?
+    max_ms: milliseconds(row.max)?
+  } }
+}
+
+fn builds(spec: Build, path: String) -> Result<String> {
+  let edit = ["/app/bin/clot run /app/scripts/edit-source.clot -- --source", spec.entry] | join " "
+  let result = capture_in(["hyperfine", "--warmup", "1", "--runs", "5", "--shell", "none",
+    "--export-json", path, "--prepare", spec.clean, "--prepare", edit,
+    "--command-name", "clean", spec.command, "--command-name", "edit", spec.command], spec.directory, "")
+  match result.status == 0 {
+    true => result.stdout,
+    false => result.stderr | fail
+  }
+}
+
+fn memory(exe: String) -> Result<Int> {
+  let source = time("--format", "%M", "--output", "tmp/rss", exe, "tmp/large.clot")
+  let saved = write_file("tmp/large.c", source)?
+  read_file("tmp/rss")? | trim | from json
+}
+
+fn measure(spec: Build) {
+  let exe = ["tmp/clot-", spec.host] | join ""
+  let measured = ["tmp/measure-", spec.host, ".json"] | join ""
+  let compiled = ["/app/tmp/build-", spec.host, ".json"] | join ""
+  let checked = check(exe)? | print
+  let source = write_file("tmp/dns.c", env(exe, "examples/dns.clot"))?
+  let built = cc("-std=c11", "-O2", "tmp/dns.c", "-o", "tmp/dns")
+  let valid = answer("tmp/dns", "100.64.0.2", "AdGuard")?
+  let output = hyperfine("--warmup", "1", "--runs", "5", "--shell", "none",
+    "--input", "tmp/input", "--export-json", measured,
+    [exe, "examples/dns.clot"] | join " ", [exe, "tmp/large.clot"] | join " ",
+    "cc -std=c11 -O2 tmp/dns.c -o tmp/dns", "tmp/dns") | print
+  let peak = memory(exe)?
+  let build = builds(spec, compiled)? | print
+  { host: spec.host, peak_kib: peak, measures: summarize(measured)?, builds: summarize(compiled)? }
+}
+
+fn main() {
+  [
+    Build { host: "ocaml", directory: "tmp/bench/ocaml", entry: "src/clot.ml",
+      clean: "/app/bin/clot run /app/scripts/clean-ocaml.clot", command: "make -f src/compiler.mk" },
+    Build { host: "rust", directory: "tmp/bench/rust", entry: "src/main.rs",
+      clean: "rm -rf target", command: "cargo build --offline --release" },
+    Build { host: "blood", directory: "tmp/bench/blood/compiler", entry: "src/clot.blood",
+      clean: "rm -f ../bin/clot", command: "blood build --release -o ../bin/clot" }
+  ] | map { spec => measure(spec)? } | to json
+}

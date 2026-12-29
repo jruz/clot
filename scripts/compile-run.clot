@@ -1,0 +1,26 @@
+extern env
+extern gcc
+extern tcc
+
+enum Backend { TinyCC, GCC }
+type Options { command: Backend }
+
+fn compiled() -> Result<List<String>> {
+  let built = gcc("-O2", "/tmp/clot.c", "-o", "/tmp/clot")
+  ["env", "/tmp/clot"]
+}
+
+fn main() {
+  let options = cli(Options)?
+  let source = env("./bin/clot", "examples/dns.clot")
+  let saved = write_file("/tmp/clot.c", source)?
+  let argv = match options.command {
+    TinyCC => ["tcc", "-run", "/tmp/clot.c"],
+    GCC => compiled()?
+  }
+  let result = capture_in(argv, ".", [read_line(), "\n"] | join "")
+  match result.status == 0 {
+    true => result.stdout | trim,
+    false => result.stderr | fail
+  }
+}

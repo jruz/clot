@@ -1,0 +1,7 @@
+type Options { source: String }
+
+fn main() {
+  let options = cli(Options)?
+  let source = read_file(options.source)?
+  write_file(options.source, [source, "\n"] | join "")?
+}

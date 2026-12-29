@@ -1,23 +1,86 @@
+extern env
+extern cc
+extern hyperfine
+extern time
+extern printf
+
 type Timing { command: String, median: Number }
 type Hyperfine { results: List<Timing> }
-type Memory { strategy: String, peak_kib: Int }
 
-fn timings() -> Result<Hyperfine> {
-  read_file("tmp/execution.json")? | from json
+fn duration(seconds: Number, exponent: String, format: String) -> Result<Number> {
+  let fixed = printf("%.6f", seconds | to json)
+  printf(format, [fixed, exponent] | join "") | from json
 }
 
-fn measurements() -> Result<List<Memory>> {
-  read_line() | from json
+fn timings(path: String) -> Result<Hyperfine> {
+  read_file(path)? | from json
 }
+
+fn peak(command: String, input: String) -> Result<Int> {
+  let argv = ["time --format %M --output tmp/rss", command] | join " " | words
+  let result = capture_in(argv, ".", input)
+  let output = match result.status == 0 {
+    true => result.stdout | trim,
+    false => [command, result.stderr] | join ": " | fail
+  }
+  let checked = match output {
+    "AdGuard" => output,
+    _ => [command, "expected AdGuard, got", output] | join " " | fail
+  }
+  read_file("tmp/rss")? | trim | from json
+}
+
+fn strategies() {
+  let input = "100.64.0.1\n"
+  let saved = write_file("tmp/nameserver", input)?
+  let source = env("./bin/clot", "examples/dns.clot")
+  let written = write_file("tmp/prebuilt.c", source)?
+  let built = cc("-O2", "tmp/prebuilt.c", "-o", "tmp/prebuilt")
+  let interpreter = "./bin/clot run examples/dns.clot"
+  let bytecode = "./bin/clot vm examples/dns.clot"
+  let tinycc = "./bin/clot run scripts/compile-run.clot -- TinyCC"
+  let gcc = "./bin/clot run scripts/compile-run.clot -- GCC"
+  let prebuilt = "tmp/prebuilt"
+  let measured = hyperfine("--shell", "none", "--warmup", "1", "--runs", "5",
+    "--input", "tmp/nameserver", "--export-json", "tmp/execution.json",
+    "--command-name", "interpreter", interpreter, "--command-name", "bytecode", bytecode,
+    "--command-name", "tinycc", tinycc, "--command-name", "gcc", gcc,
+    "--command-name", "prebuilt", prebuilt) | print
+  let report = timings("tmp/execution.json")?
+  report.results | map { row => {
+    strategy: row.command
+    median_ms: duration(row.median, "e3", "%.3f")?
+    peak_kib: peak(match row.command {
+      "interpreter" => interpreter,
+      "bytecode" => bytecode,
+      "tinycc" => tinycc,
+      "gcc" => gcc,
+      "prebuilt" => prebuilt,
+      _ => row.command | fail
+    }, input)?
+  } } | to json
+}
+
+fn comparison() {
+  let input = read_file("tmp/input")?
+  let measured = hyperfine("--shell", "none", "--warmup", "1", "--runs", "5",
+    "--input", "tmp/input", "--export-json", "tmp/compare-execution.json",
+    "-L", "host", "ocaml,rust,blood", "-L", "mode", "run,vm",
+    "-L", "source", "examples/dns.clot,tmp/large.clot", "tmp/clot-{host} {mode} {source}") | print
+  let report = timings("tmp/compare-execution.json")?
+  report.results | map { row => {
+    command: row.command
+    median_us: duration(row.median, "e6", "%.0f")?
+    peak_kib: peak(row.command, input)?
+  } } | to json
+}
+
+type Options { compare: Bool }
 
 fn main() {
-  let report = timings()?
-  let memory = measurements()?
-  report.results
-    | map { timing => {
-      strategy: timing.command
-      median_s: timing.median
-      peak_kib: memory | filter { row => row.strategy == timing.command } | first?.peak_kib
-    } }
-    | to json
+  let options = cli(Options)?
+  match options.compare {
+    true => comparison()?,
+    false => strategies()?
+  }
 }
