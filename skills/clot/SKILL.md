@@ -10,7 +10,7 @@ These references target Clot 0.4.0+dev. Respect the project’s pinned version. 
 | Goal | Read |
 | --- | --- |
 | Parse JSON, extract regex groups, import modules, mock I/O | [Language and tests](references/language.md) |
-| Expose tasks, forward arguments, check directories, preview effects, inspect APIs with `doc` and `diff` | [CLI](references/cli.md) |
+| Expose tasks, forward arguments, explain diagnostics, inspect the call graph, preview effects, inspect APIs with `doc` and `diff` | [CLI](references/cli.md) |
 | Port an existing script, scope child commands, capture output or inherit a terminal, verify parity | [Migration](references/migration.md) |
 
 ## Start with a standalone script

@@ -75,8 +75,8 @@
           <dd>Print formatted source with the shebang and imports intact.</dd>
           <dt><code>clot fmt --check PATH</code></dt>
           <dd>Report files that need formatting without rewriting them.</dd>
-          <dt><code>clot check PATH</code></dt>
-          <dd>Check the source and its imports without running the script.</dd>
+          <dt><code>clot check PATH [--json]</code></dt>
+          <dd>Check the source and its imports without running the script. Add <code>--json</code> for diagnostic codes and source ranges. Run <code>clot explain E007</code> with the reported code for guidance.</dd>
           <dt><code>clot test PATH</code></dt>
           <dd>Run <a href="#testing">inline tests</a>. A directory with no tests fails.</dd>
         </dl>

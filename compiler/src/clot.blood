@@ -48,8 +48,16 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             let .Some(options) = test_options(args) else { return 1 }
             return tool_command(args[1], .Test(options))?
         }
-        if args.len() == 2 && args[0] == "check" && !is_help(args[1]) && review.mode is .Run {
-            return tool_command(args[1], .Check)?
+        if args.len() >= 2 && args[0] == "check" && !is_help(args[1]) && review.mode is .Run {
+            if args.len() == 2 { return tool_command(args[1], .Check)? }
+            if args.len() == 3 && args[2] == "--json" { return tool_command(args[1], .CheckJson)? }
+            std.sys.Stdio.eprintln("usage: clot check FILE|DIR [--json]")
+            return 1
+        }
+        if !args.is_empty() && args[0] == "explain" {
+            if args.len() == 2 { return explain_command(args[1])? }
+            std.sys.Stdio.eprintln("usage: clot explain CODE")
+            return 1
         }
         if args.len() == 3 && args[0] == "fmt" && args[1] == "--check" {
             return tool_command(args[2], .FormatCheck)?
