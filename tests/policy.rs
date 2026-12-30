@@ -62,3 +62,21 @@ fn preserve_in_flight_calls_and_rollback() {
         Value::Text("first".into())
     );
 }
+
+#[test]
+fn canonical_format_is_stable() {
+    for path in [
+        "tasks.clot",
+        "examples/dns.clot",
+        "examples/ip-info.clot",
+        "examples/readiness.clot",
+        "examples/twilio-inventory.clot",
+        "examples/updates.clot",
+        "examples/flac-to-mp3.clot",
+    ] {
+        let source = std::fs::read_to_string(path).unwrap();
+        let once = clot::format::format(&source).unwrap();
+        let twice = clot::format::format(&once).unwrap();
+        assert_eq!(once, twice, "{path}");
+    }
+}

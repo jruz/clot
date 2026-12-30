@@ -199,7 +199,10 @@ fn lower_function<'a>(
         return Err(error(&expr.span, "expected match"));
     };
     if !matches!(&input.kind, Kind::Name(name) if name.text == param.name.text) {
-        return Err(error(&input.span, "expected match on the parameter"));
+        return Err(error(
+            &input.span,
+            format!("expected '{}'", param.name.text),
+        ));
     }
     let matcher = Matcher {
         input: &param.ty.text,

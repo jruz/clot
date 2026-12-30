@@ -144,7 +144,16 @@ fn body(p: &mut Parser) -> Checked<Block> {
     while current(p) == "let" {
         body.push(expressions::binding(p)?)
     }
-    body.push(expressions::expression(p)?);
+    let result = expressions::expression(p)?;
+    if let Kind::Name(id) = &result.kind
+        && current(p).starts_with('-')
+    {
+        return Err(error(
+            &id.span,
+            format!("unknown binding or undeclared command: {}", id.text),
+        ));
+    }
+    body.push(result);
     expect(p, "}")?;
     Ok(body)
 }
