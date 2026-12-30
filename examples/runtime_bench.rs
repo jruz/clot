@@ -10,8 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const POLICY: &str = "benchmarks/fixtures/stop/policy.clot";
-const WORKER: &str = "benchmarks/fixtures/stop/worker.clot";
+const POLICY: &str = "tests/fixtures/benchmarks/stop/policy.clot";
+const WORKER: &str = "tests/fixtures/benchmarks/stop/worker.clot";
 const LANES: usize = 4;
 const ROUNDS: usize = 50;
 
@@ -80,9 +80,10 @@ fn case(event: Json, decision: String) -> Case {
 
 fn fixtures() -> Vec<Case> {
     let events: Vec<Json> =
-        serde_json::from_slice(&fs::read("benchmarks/fixtures/stop/input.json").unwrap()).unwrap();
+        serde_json::from_slice(&fs::read("tests/fixtures/benchmarks/stop/input.json").unwrap())
+            .unwrap();
     let expected: Vec<String> =
-        serde_json::from_slice(&fs::read("benchmarks/fixtures/stop/expected.json").unwrap())
+        serde_json::from_slice(&fs::read("tests/fixtures/benchmarks/stop/expected.json").unwrap())
             .unwrap();
     assert_eq!((events.len(), expected.len()), (48, 48));
     events

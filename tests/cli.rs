@@ -31,9 +31,48 @@ fn output(args: &[&str]) -> String {
     String::from_utf8(result.stdout).unwrap()
 }
 #[test]
+fn inspect_http_redirect_without_following_it() {
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let path = std::env::temp_dir().join(format!("http-{}.clot", std::process::id()));
+    fs::write(
+        &path,
+        format!(
+            r#"fn main() {{
+  let response = http_request("GET", "http://{address}/", "", [], 3000)?
+  let status = response.status | print
+  response.body | print
+}}"#
+        ),
+    )
+    .unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        for line in BufReader::new(&stream).lines() {
+            if line.unwrap().is_empty() {
+                break;
+            }
+        }
+        stream
+            .write_all(b"HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 4\r\n\r\nhere")
+            .unwrap();
+    });
+    let result = output(&["run", path.to_str().unwrap()]);
+    server.join().unwrap();
+    fs::remove_file(path).unwrap();
+    assert_eq!(result, "302\nhere\n");
+}
+
+#[test]
 fn adjacent_worker_requests_remain_ordered() {
     for flag in [false, true] {
-        let mut args = vec!["worker", "benchmarks/fixtures/stop/policy.clot", "evaluate"];
+        let mut args = vec![
+            "worker",
+            "tests/fixtures/benchmarks/stop/policy.clot",
+            "evaluate",
+        ];
         if flag {
             args.push("--serial");
         }
@@ -54,7 +93,7 @@ fn dns_matches_vm() {
 }
 #[test]
 fn public_api_and_callers() {
-    let module = "benchmarks/fixtures/stop/policy.clot";
+    let module = "tests/fixtures/benchmarks/stop/policy.clot";
     assert!(output(&["doc", module, "--html"]).contains("evaluate"));
     assert!(output(&["doc", module, "--json"]).contains("evaluate"));
     let callers = output(&["impact", module, &format!("{module}::decide"), "--json"]);

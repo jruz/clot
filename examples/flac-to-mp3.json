@@ -1,10 +1,10 @@
 {
   "folder": "/offline/Album",
   "entries": [
-    {"kind": "file", "stem": "01 Opening", "extension": "flac"},
-    {"kind": "file", "stem": "02 Part.II", "extension": "FlAc"},
-    {"kind": "file", "stem": "cover", "extension": "jpg"},
-    {"kind": "directory", "stem": "extras", "extension": "flac"}
+    { "kind": "file", "stem": "01 Opening", "extension": "flac" },
+    { "kind": "file", "stem": "02 Part.II", "extension": "FlAc" },
+    { "kind": "file", "stem": "cover", "extension": "jpg" },
+    { "kind": "directory", "stem": "extras", "extension": "flac" }
   ],
   "existingOutputs": ["/offline/Album/mp3/bonus.mp3"]
 }

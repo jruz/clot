@@ -17,14 +17,18 @@ body {
   margin: 0;
   background: var(--paper);
   color: var(--text);
-  font: 1rem/1.65 system-ui, sans-serif;
+  font:
+    1rem/1.65 system-ui,
+    sans-serif;
   overflow-wrap: anywhere;
 }
 
 a {
   color: var(--purple);
   text-underline-offset: 0.2em;
-  &:hover { text-decoration-thickness: 2px; }
+  &:hover {
+    text-decoration-thickness: 2px;
+  }
 }
 
 :focus-visible {
@@ -36,7 +40,9 @@ a {
   position: absolute;
   padding: 0.75rem;
   background: var(--paper);
-  &:not(:focus) { transform: translateY(-110%); }
+  &:not(:focus) {
+    transform: translateY(-110%);
+  }
 }
 
 .manual {
@@ -77,7 +83,8 @@ a {
   border-radius: 0.4rem;
   text-decoration: none;
   background: var(--lavender);
-  &:hover, &:focus-visible {
+  &:hover,
+  &:focus-visible {
     background: var(--ink);
     color: var(--paper);
   }
@@ -91,31 +98,53 @@ a {
   font-size: var(--large);
   line-height: 1.5;
   text-wrap: balance;
-  & p { margin-bottom: 0; }
+  & p {
+    margin-bottom: 0;
+  }
 }
 
-.intro__art { display: none; }
+.intro__art {
+  display: none;
+}
 
-h1, h2, h3 {
+h1,
+h2,
+h3 {
   color: var(--ink);
   margin: 0;
   line-height: 1.15;
   letter-spacing: -0.035em;
 }
 
-h1 { font-size: clamp(var(--heading), 4vw, calc(var(--heading) * var(--step) * var(--step))); }
-h2 { font-size: var(--heading); }
-h3 { font-size: var(--large); margin-top: 2rem; }
+h1 {
+  font-size: clamp(
+    var(--heading),
+    4vw,
+    calc(var(--heading) * var(--step) * var(--step))
+  );
+}
+h2 {
+  font-size: var(--heading);
+}
+h3 {
+  font-size: var(--large);
+  margin-top: 2rem;
+}
 
 section {
   padding-block: 2.5rem 1.5rem;
   border-bottom: 1px solid var(--rule);
   margin-bottom: 1rem;
-  &:target h2 { color: var(--purple); }
+  &:target h2 {
+    color: var(--purple);
+  }
 }
 
-code, samp {
-  font: 0.91em/1.65 ui-monospace, monospace;
+code,
+samp {
+  font:
+    0.91em/1.65 ui-monospace,
+    monospace;
   background: var(--lavender);
   color: var(--ink);
   padding: 0.12em 0.3em;
@@ -127,15 +156,33 @@ pre {
   border-radius: 0.65rem;
   padding: 1rem 1.25rem;
   white-space: pre-wrap;
-  & code { color: var(--paper); background: transparent; padding: 0; }
-  & b { color: var(--keyword); }
-  & em { color: var(--string); font-style: normal; }
+  & code {
+    color: var(--paper);
+    background: transparent;
+    padding: 0;
+  }
+  & b {
+    color: var(--keyword);
+  }
+  & em {
+    color: var(--string);
+    font-style: normal;
+  }
 }
 
-dt { margin-top: 1.5rem; }
-dd { margin: 0.5rem 0 0; }
-li { padding: 0.25rem; }
-::marker { color: var(--purple); font-weight: bold; }
+dt {
+  margin-top: 1.5rem;
+}
+dd {
+  margin: 0.5rem 0 0;
+}
+li {
+  padding: 0.25rem;
+}
+::marker {
+  color: var(--purple);
+  font-weight: bold;
+}
 
 @media (min-width: 48rem) {
   .manual {
@@ -156,11 +203,22 @@ li { padding: 0.25rem; }
     font-size: 1rem;
   }
 
-  .index__group { font-size: var(--small); margin-top: 1.75rem; }
-  .index__title { width: auto; }
-  .index__link { background: transparent; }
-  .intro { padding: 2rem; }
-  main { scroll-margin-top: 3rem; }
+  .index__group {
+    font-size: var(--small);
+    margin-top: 1.75rem;
+  }
+  .index__title {
+    width: auto;
+  }
+  .index__link {
+    background: transparent;
+  }
+  .intro {
+    padding: 2rem;
+  }
+  main {
+    scroll-margin-top: 3rem;
+  }
 }
 
 @media (min-width: 64rem) {

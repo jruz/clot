@@ -1,6 +1,14 @@
-PLAN.md
 .direnv/
+/target/
+/tmp/*
+!/tmp/.gitkeep
+/node_modules/
+/PLAN.md
+result
+.intentionally-empty-file.o
+
+# project entries below, everything above is managed by template-sync
+PLAN.md
 tmp/
 bin/
 target/
-result

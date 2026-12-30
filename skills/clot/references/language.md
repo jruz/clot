@@ -47,7 +47,7 @@ The mock replaces the loader for this test. `_` matches any argument; the call a
 Run each file's tests separately or [check the entire directory](cli.md#check-a-directory). Also exercise the real decoder with this `items.json`:
 
 ```json
-[{"name":"green","active":true}]
+[{ "name": "green", "active": true }]
 ```
 
 ```sh

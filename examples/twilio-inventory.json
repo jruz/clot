@@ -57,15 +57,20 @@
     }
   ],
   "serverlessServices": [
-    {"friendly_name": "Router", "sid": "ZS-router", "unique_name": "router"}
+    { "friendly_name": "Router", "sid": "ZS-router", "unique_name": "router" }
   ],
   "studioFlows": [
-    {"friendly_name": "Welcome", "sid": "FW-welcome", "status": "published"}
+    { "friendly_name": "Welcome", "sid": "FW-welcome", "status": "published" }
   ],
   "webhooks": {
-    "keys": [{"friendlyName": "Office", "id": "key-office"}],
+    "keys": [{ "friendlyName": "Office", "id": "key-office" }],
     "operations": [
-      {"createdAt": "2026-01-01T00:00:00Z", "id": "op-office", "resourceId": "rule-office", "status": "COMPLETED"}
+      {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "id": "op-office",
+        "resourceId": "rule-office",
+        "status": "COMPLETED"
+      }
     ],
     "rules": [
       {
@@ -73,13 +78,15 @@
         "friendlyName": "Office",
         "matchType": "PREFIX_MATCH",
         "prefix": "https://example.invalid/",
-        "settings": [{"percentage": 100, "settingId": "setting-office"}]
+        "settings": [{ "percentage": 100, "settingId": "setting-office" }]
       }
     ],
-    "settings": [{"friendlyName": "Office", "id": "setting-office", "type": "CUSTOMER"}]
+    "settings": [
+      { "friendlyName": "Office", "id": "setting-office", "type": "CUSTOMER" }
+    ]
   },
   "senderResponses": [
-    {"serviceSid": "MG-support", "phone_numbers": []},
-    {"serviceSid": "MG-alerts", "phone_numbers": [{"sid": "PN-desk"}]}
+    { "serviceSid": "MG-support", "phone_numbers": [] },
+    { "serviceSid": "MG-alerts", "phone_numbers": [{ "sid": "PN-desk" }] }
   ]
 }

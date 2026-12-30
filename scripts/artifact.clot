@@ -3,30 +3,26 @@ type Release { version: String }
 type Binary {
   asset: String
   hash: String
-  runtimeLibraries: List<String>
 }
 
-fn artifact(asset: String, libraries: List<String>) -> Result<Binary> {
+fn artifact(asset: String) -> Result<Binary> {
   let destination = path_join("target/dist", asset)
-  let installed = install_executable(path_join("tmp/platforms", asset), destination)?
   Binary {
     asset: asset
     hash: sha256_sri(destination)?
-    runtimeLibraries: libraries
   }
 }
 
 fn main() {
   let release = cli(Release)?
   let directory = make_dir_all("target/dist")?
-  let system = ["/usr/lib/libcurl.4.dylib", "/usr/lib/libSystem.B.dylib"]
   let manifest = {
     version: release.version
     platforms: {
-      "x86_64-linux": artifact("clot-linux-x86_64", [])?
-      "aarch64-linux": artifact("clot-linux-aarch64", [])?
-      "x86_64-darwin": artifact("clot-macos-x86_64", system)?
-      "aarch64-darwin": artifact("clot-macos-aarch64", system)?
+      "x86_64-linux": artifact("clot-unknown-linux-musl-x86_64")?
+      "aarch64-linux": artifact("clot-unknown-linux-musl-aarch64")?
+      "x86_64-darwin": artifact("clot-apple-darwin-x86_64")?
+      "aarch64-darwin": artifact("clot-apple-darwin-aarch64")?
     }
   } | to json
   write_file("target/dist/release.json", manifest)?

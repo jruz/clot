@@ -1,193 +1,162 @@
 {
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
-  inputs.intelMac.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
+  inputs = {
+    nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-26.05";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    flake-utils.url = "github:numtide/flake-utils";
+  };
+
   outputs =
-    { nixpkgs, intelMac, ... }:
-    let
-      pkgs = nixpkgs.legacyPackages.x86_64-linux;
-      bloodTag = "v0.0.26";
-      bloodHash = "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6";
-      blood = pkgs.stdenvNoCC.mkDerivation rec {
-        pname = "blood";
-        version = pkgs.lib.removePrefix "v" bloodTag;
-        src = pkgs.fetchurl {
-          url = "https://github.com/anomalyco/blood/releases/download/${bloodTag}/blood-${version}-linux-x86_64.tar.gz";
-          sha256 = bloodHash;
+    {
+      self,
+      nixpkgs,
+      flake-utils,
+      rust-overlay,
+      ...
+    }:
+    flake-utils.lib.eachDefaultSystem (
+      system:
+      let
+        overlays = [ (import rust-overlay) ];
+        pkgs = import nixpkgs { inherit system overlays; };
+        rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+        rustPlatform = pkgs.makeRustPlatform {
+          cargo = rust;
+          rustc = rust;
         };
-        sourceRoot = ".";
-        nativeBuildInputs = [
-          pkgs.autoPatchelfHook
-          pkgs.makeWrapper
-        ];
-        buildInputs = [ pkgs.stdenv.cc.cc.lib ];
-        dontStrip = true;
-        installPhase = ''
-          mkdir -p "$out/libexec/blood"
-          cp -a ./* "$out/libexec/blood/"
-          makeWrapper "$out/libexec/blood/blood" "$out/bin/blood" --prefix PATH : ${pkgs.clang}/bin
-        '';
-      };
-      project = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).package;
-      mkClot =
-        host:
-        host.rustPlatform.buildRustPackage {
-          pname = project.name;
-          inherit (project) version;
-          src = pkgs.lib.fileset.toSource {
-            root = ./.;
-            fileset = pkgs.lib.fileset.unions [
-              ./Cargo.toml
-              ./Cargo.lock
-              ./src
-            ];
+        cargoToml = fromTOML (builtins.readFile ./Cargo.toml);
+        rustVersion = (fromTOML (builtins.readFile ./rust-toolchain.toml)).toolchain.channel;
+        projectName = cargoToml.package.name;
+        revision = self.rev or "dirty";
+        release = builtins.fromJSON (builtins.readFile ./release.json);
+        platform = release.platforms.${system};
+        bloodTag = "v0.0.26";
+        bloodHash = "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6";
+        blood = pkgs.stdenvNoCC.mkDerivation rec {
+          pname = "blood";
+          version = pkgs.lib.removePrefix "v" bloodTag;
+          src = pkgs.fetchurl {
+            url = "https://github.com/anomalyco/blood/releases/download/${bloodTag}/blood-${version}-linux-x86_64.tar.gz";
+            sha256 = bloodHash;
           };
-          cargoLock.lockFile = ./Cargo.lock;
-          doCheck = false;
-          nativeBuildInputs = pkgs.lib.optional host.stdenv.hostPlatform.isStatic host.buildPackages.pkg-config;
-          buildInputs = pkgs.lib.optionals host.stdenv.hostPlatform.isLinux [ host.curl ];
-          preBuild = pkgs.lib.optionalString host.stdenv.hostPlatform.isStatic ''
-            for flag in $(pkg-config --static --libs libcurl); do
-              export RUSTFLAGS="$RUSTFLAGS -C link-arg=$flag"
-            done
+          sourceRoot = ".";
+          nativeBuildInputs = [
+            pkgs.autoPatchelfHook
+            pkgs.makeWrapper
+          ];
+          buildInputs = [ pkgs.stdenv.cc.cc.lib ];
+          dontStrip = true;
+          installPhase = ''
+            mkdir -p "$out/libexec/blood"
+            cp -a ./* "$out/libexec/blood/"
+            makeWrapper "$out/libexec/blood/blood" "$out/bin/blood" --prefix PATH : ${pkgs.clang}/bin
           '';
-          dontFixup = host.stdenv.hostPlatform.isDarwin;
-          meta.mainProgram = "clot";
         };
-      clot = mkClot pkgs;
-      benchmarkSandbox =
-        pkgs.runCommand "comparison-sandbox" { nativeBuildInputs = [ pkgs.makeWrapper ]; }
-          ''
-            makeWrapper ${pkgs.bubblewrap}/bin/bwrap $out/bin/sandbox \
-              --add-flags '--unshare-all --share-net --die-with-parent --new-session --clearenv' \
-              --add-flags '--ro-bind /nix/store /nix/store --proc /proc --dev /dev --tmpfs /tmp' \
-              --add-flags '--ro-bind /etc/resolv.conf /etc/resolv.conf --ro-bind /etc/hosts /etc/hosts' \
-              --add-flags '--setenv HOME /tmp --setenv CARGO_HOME /app/tmp/cargo' \
-              --add-flags '--setenv SSL_CERT_FILE ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt' \
-              --add-flags '--symlink ${pkgs.bash}/bin/bash /bin/sh --symlink ${pkgs.coreutils}/bin/env /usr/bin/env --setenv PATH "$PATH"' \
-              --add-flags '--ro-bind "$PWD" /app --bind "$PWD/tmp" /app/tmp --chdir /app --'
-          '';
-      devBlood = pkgs.runCommand "clot-dev-blood" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
-        makeWrapper ${pkgs.clang}/bin/clang $out/libexec/clang \
-          --add-flags '-I${pkgs.curl.dev}/include -L${pkgs.curl.out}/lib'
-        ln -s clang $out/libexec/clang-${pkgs.lib.versions.major pkgs.clang.version}
-        makeWrapper ${blood}/libexec/blood/blood $out/bin/blood --prefix PATH : $out/libexec
-      '';
-      shellHook = ''
-        echo "Clot Development Shell"
-        echo "────────────────────────────────"
-        printf "  %-15s %s\n" \
-          "channel:" "nixos-${pkgs.lib.trivial.release}" \
-          "cargo:" "${pkgs.cargo.version}" \
-          "clang:" "${pkgs.clang.version}" \
-          "tree-sitter:" "${pkgs.tree-sitter.version}"
-        if command -v clot >/dev/null; then
-          printf "  %-15s %s\n" "clot:" "$(command -v clot)"
-        fi
-      '';
-      cargoEnv = ''
-        export CLOT_CURL_LIB=${pkgs.curl.out}/lib
-      '';
-      development = with pkgs; [
-        cargo
-        rustc
-        curl
-        curl.dev
-        benchmarkSandbox
-        clang
-        gh
-        git
-        llvmPackages.llvm
-        jq
-        openssl
-        ripgrep
-        fd
-        nixfmt
-        tree-sitter
-        hyperfine
-        time
-        tinycc
-        binutils
-      ];
-      manifest = builtins.fromJSON (builtins.readFile ./release.json);
-      binary =
-        system:
-        let
-          packages = if system == "x86_64-darwin" then intelMac else nixpkgs;
-          host = packages.legacyPackages.${system};
-          platform = manifest.platforms.${system};
-        in
-        host.stdenvNoCC.mkDerivation {
-          pname = "clot";
-          inherit (manifest) version;
-          src = host.fetchurl {
-            url = "https://github.com/jruz/clot/releases/download/v${manifest.version}/${platform.asset}";
+        benchmarkSandbox =
+          pkgs.runCommand "comparison-sandbox" { nativeBuildInputs = [ pkgs.makeWrapper ]; }
+            ''
+              makeWrapper ${pkgs.bubblewrap}/bin/bwrap $out/bin/sandbox \
+                --add-flags '--unshare-all --share-net --die-with-parent --new-session --clearenv' \
+                --add-flags '--ro-bind /nix/store /nix/store --proc /proc --dev /dev --tmpfs /tmp' \
+                --add-flags '--ro-bind /etc/resolv.conf /etc/resolv.conf --ro-bind /etc/hosts /etc/hosts' \
+                --add-flags '--setenv HOME /tmp --setenv CARGO_HOME /app/tmp/cargo' \
+                --add-flags '--setenv SSL_CERT_FILE ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt' \
+                --add-flags '--symlink ${pkgs.bash}/bin/bash /bin/sh --symlink ${pkgs.coreutils}/bin/env /usr/bin/env --setenv PATH "$PATH"' \
+                --add-flags '--ro-bind "$PWD" /app --bind "$PWD/tmp" /app/tmp --chdir /app --'
+            '';
+        devBlood = pkgs.runCommand "clot-dev-blood" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
+          makeWrapper ${pkgs.clang}/bin/clang $out/libexec/clang \
+            --add-flags '-I${pkgs.curl.dev}/include -L${pkgs.curl.out}/lib'
+          ln -s clang $out/libexec/clang-${pkgs.lib.versions.major pkgs.clang.version}
+          makeWrapper ${blood}/libexec/blood/blood $out/bin/blood --prefix PATH : $out/libexec
+        '';
+        sandbox = pkgs.writeShellScriptBin "sandbox" ''
+          export PATH=${
+            pkgs.lib.makeBinPath [
+              pkgs.docker-client
+              pkgs.git
+              pkgs.coreutils
+            ]
+          }:"$PATH"
+          exec ${pkgs.nushell}/bin/nu ${./scripts/sandbox.nu} "$@"
+        '';
+      in
+      {
+        packages.default = pkgs.stdenvNoCC.mkDerivation {
+          pname = projectName;
+          inherit (release) version;
+          src = pkgs.fetchurl {
+            url = "https://github.com/jruz/${projectName}/releases/download/v${release.version}/${platform.asset}";
             inherit (platform) hash;
           };
           dontUnpack = true;
-          dontFixup = true;
+          dontStrip = true;
           installPhase = ''
-            install -Dm755 "$src" "$out/bin/clot"
+            runHook preInstall
+            install -Dm755 "$src" "$out/bin/${projectName}"
+            install -Dm644 ${./LICENSE} "$out/share/licenses/${projectName}/LICENSE"
+            runHook postInstall
           '';
           meta = {
-            mainProgram = "clot";
-            platforms = builtins.attrNames manifest.platforms;
-            sourceProvenance = [ host.lib.sourceTypes.binaryNativeCode ];
+            mainProgram = projectName;
+            license = pkgs.lib.licenses.eupl12;
+            platforms = builtins.attrNames release.platforms;
           };
         };
-      sourcePackages = rec {
-        source = clot;
-        release = pkgs.linkFarm "clot-release" {
-          clot-linux-x86_64 = "${clot-linux-x86_64}/bin/clot";
-          clot-linux-aarch64 = "${clot-linux-aarch64}/bin/clot";
-          clot-macos-x86_64 = "${clot-macos-x86_64}/bin/clot";
-          clot-macos-aarch64 = "${clot-macos-aarch64}/bin/clot";
-        };
-        clot-macos-aarch64 = mkClot nixpkgs.legacyPackages.aarch64-darwin;
-        clot-macos-x86_64 = mkClot intelMac.legacyPackages.x86_64-darwin;
-        clot-linux-x86_64 = mkClot pkgs.pkgsStatic;
-        clot-linux-aarch64 = mkClot pkgs.pkgsCross.aarch64-multiplatform.pkgsStatic;
-      };
-    in
-    {
-      packages = builtins.mapAttrs (
-        system: _:
-        { default = binary system; } // pkgs.lib.optionalAttrs (system == "x86_64-linux") sourcePackages
-      ) manifest.platforms;
-      devShells.x86_64-linux.default = pkgs.mkShell {
-        shellHook = shellHook + cargoEnv;
-        packages = development ++ [
-          pkgs.rustfmt
-          pkgs.clippy
-        ];
-      };
-      devShells.x86_64-linux.ci = pkgs.mkShell {
-        shellHook = shellHook + cargoEnv;
-        packages = development ++ [
-          pkgs.rustfmt
-          pkgs.clippy
-          clot
-        ];
-      };
-      devShells.x86_64-linux.rust = pkgs.mkShell {
-        shellHook = shellHook + cargoEnv;
-        packages = development;
-      };
-      devShells.x86_64-linux.bench = pkgs.mkShell {
-        shellHook =
-          shellHook
-          + cargoEnv
-          + ''
-            printf "  %-15s %s\n" \
-              "ocaml:" "${pkgs.ocaml.version}" \
-              "rustc:" "${pkgs.rustc.version}" \
-              "hyperfine:" "${pkgs.hyperfine.version}"
+
+        packages.source = rustPlatform.buildRustPackage {
+          pname = projectName;
+          inherit (cargoToml.package) version;
+          src = ./.;
+          cargoLock.lockFile = ./Cargo.lock;
+          postInstall = ''
+            install -Dm644 ${./LICENSE} "$out/share/licenses/${projectName}/LICENSE"
           '';
-        packages =
-          development
-          ++ (with pkgs; [
-            devBlood
-            ocaml
-          ]);
-      };
-    };
+          meta = {
+            mainProgram = projectName;
+            license = pkgs.lib.licenses.eupl12;
+          };
+          REVISION = revision;
+          CARGO_HOME = "$TMPDIR";
+          doCheck = false;
+          nativeBuildInputs = pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.mold ];
+          buildInputs = pkgs.lib.optionals pkgs.stdenv.isDarwin [ pkgs.libiconv ];
+        };
+
+        devShells.bench = pkgs.mkShell {
+          packages = with pkgs; [ benchmarkSandbox cargo rustc devBlood ocaml clang hyperfine time tinycc git ];
+        };
+        devShells.default = pkgs.mkShell {
+          packages = with pkgs; [
+            rcodesign
+            jq
+            llvmPackages.llvm
+            tree-sitter
+            tinycc
+            hyperfine
+            fd
+            flock
+            gh
+            git
+            just
+            nushell
+            oxfmt
+            podman
+            ripgrep
+            sandbox
+          ];
+
+          shellHook = ''
+            echo ""
+            echo "  Development Shell"
+            echo "  ─────────────────"
+            echo "  nixpkgs      ${pkgs.lib.trivial.release}"
+            echo "  rust         ${rustVersion} (docker)"
+            echo ""
+          '';
+        };
+      }
+    );
 }

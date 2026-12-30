@@ -1,5 +1,5 @@
 when:
-  - event: [push, manual]
+  - event: push
     branch: main
   - event: pull_request
 
@@ -9,4 +9,4 @@ steps:
     environment:
       REVISION: ${CI_COMMIT_SHA}
     commands:
-      - nix develop .#ci --no-update-lock-file --command clot ci-check
+      - nix develop --no-update-lock-file --command nu scripts/ci-check.nu

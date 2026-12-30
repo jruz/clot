@@ -22,15 +22,8 @@ fn command(dir: String, args: List<String>) -> Result<String> {
   }
 }
 
-fn curl_flags() -> Result<String> {
-  let lib = exec(["printenv", "CLOT_CURL_LIB"]) | trim
-  ["RUSTFLAGS=-L native=", lib, " -C link-arg=-Wl,-rpath,", lib] | join ""
-}
-
 fn compiler(args: List<String>) -> Result<String> {
-  let setup = make_dir_all("tmp")?
-  let flags = curl_flags()?
-  command(".", ["sandbox", "env", flags, "CARGO_TARGET_DIR=tmp/target", "cargo", ...args])
+  command(".", ["sandbox", "cargo", ...args])
 }
 
 /// Manage Git worktrees and their branches.
@@ -40,7 +33,7 @@ pub fn worktrees(action: String, args: List<String>, --delete-remote: Bool) -> R
 
 /// Format the Rust compiler.
 pub fn fix() -> Result<String> {
-  command(".", ["rustfmt", "--edition", "2024", "src/lib.rs", "src/main.rs"])
+  command(".", ["sandbox", "rustfmt", "--edition", "2024", "src/lib.rs", "src/main.rs"])
 }
 
 /// Type-check and lint the compiler.
@@ -54,7 +47,7 @@ pub fn check() -> Result<String> {
 pub fn build() -> Result<String> {
   let directory = make_dir_all("bin")?
   let built = compiler(["build", "--release", "--locked"])?
-  let installed = install_executable("tmp/target/release/clot", "bin/clot")?
+  let installed = install_executable("target/docker/release/clot", "bin/clot")?
   built
 }
 
@@ -74,12 +67,12 @@ pub fn test() -> Result<String> {
   coverage("examples/readiness.clot")
 }
 
-/// Build the static interpreter at bin/clot-musl with Nix.
+/// Build the static interpreter at bin/clot-musl with Zig.
 pub fn build_static() -> Result<String> {
   let setup = make_dir_all("tmp")?
   let directory = make_dir_all("bin")?
-  let built = nix("build", ".#clot-linux-x86_64", "--no-update-lock-file", "--out-link", "tmp/release")
-  let installed = install_executable("tmp/release/bin/clot", "bin/clot-musl")?
+  let built = command(".", ["just", "rust::build", "x86_64-unknown-linux-musl", "release"])?
+  let installed = install_executable("target/dist/clot-unknown-linux-musl-x86_64", "bin/clot-musl")?
   "bin/clot-musl"
 }
 
@@ -144,16 +137,15 @@ fn verify_binary(asset: String, format: String, darwin: Bool) -> Result<String> 
 /// Check binary formats and hashes against the release manifest.
 pub fn verify_package(version: String) -> Result<String> {
   let valid = valid_version(version)?
-  let linux = verify_binary("clot-linux-x86_64", "elf64-x86-64", false)?
-  let arm = verify_binary("clot-linux-aarch64", "elf64-littleaarch64", false)?
-  let intel = verify_binary("clot-macos-x86_64", "mach-o 64-bit x86-64", true)?
-  let apple = verify_binary("clot-macos-aarch64", "mach-o arm64", true)?
-  let schema = """def mac: ["/usr/lib/libcurl.4.dylib", "/usr/lib/libSystem.B.dylib"];
-    . == [{version: $version, platforms: {
-      "x86_64-linux": {asset:"clot-linux-x86_64",hash:$linux,runtimeLibraries:[]},
-      "aarch64-linux": {asset:"clot-linux-aarch64",hash:$arm,runtimeLibraries:[]},
-      "x86_64-darwin": {asset:"clot-macos-x86_64",hash:$intel,runtimeLibraries:mac},
-      "aarch64-darwin": {asset:"clot-macos-aarch64",hash:$apple,runtimeLibraries:mac}
+  let linux = verify_binary("clot-unknown-linux-musl-x86_64", "elf64-x86-64", false)?
+  let arm = verify_binary("clot-unknown-linux-musl-aarch64", "elf64-littleaarch64", false)?
+  let intel = verify_binary("clot-apple-darwin-x86_64", "mach-o 64-bit x86-64", true)?
+  let apple = verify_binary("clot-apple-darwin-aarch64", "mach-o arm64", true)?
+  let schema = """. == [{version: $version, platforms: {
+      "x86_64-linux": {asset:"clot-unknown-linux-musl-x86_64",hash:$linux},
+      "aarch64-linux": {asset:"clot-unknown-linux-musl-aarch64",hash:$arm},
+      "x86_64-darwin": {asset:"clot-apple-darwin-x86_64",hash:$intel},
+      "aarch64-darwin": {asset:"clot-apple-darwin-aarch64",hash:$apple}
     }}]"""
   let verified = exec(["jq", "-es", "--arg", "version", version, "--arg", "linux", linux, "--arg", "arm", arm, "--arg", "intel", intel, "--arg", "apple", apple, schema, "target/dist/release.json"])
   "Verified four release binaries"
@@ -163,8 +155,8 @@ pub fn verify_package(version: String) -> Result<String> {
 pub fn package(version: String) -> Result<String> {
   let valid = valid_version(version)?
   let setup = make_dir_all("tmp")?
-  let built = nix("build", ".#release", "--no-update-lock-file", "--out-link", "tmp/platforms")
-  let packaged = env("tmp/platforms/clot-linux-x86_64", "run", "scripts/artifact.clot", "--", "--version", version)
+  let built = command(".", ["just", "rust::build", "all", "release"])?
+  let packaged = env("target/dist/clot-unknown-linux-musl-x86_64", "run", "scripts/artifact.clot", "--", "--version", version)
   verify_package(version)
 }
 
@@ -174,7 +166,7 @@ pub fn compiler_coverage() -> Result<String> {
   let clean = exec(["rm", "-rf", "tmp/profiles"])
   let profiles = make_dir_all("tmp/profiles")?
   let built = compiler(["rustc", "--locked", "--bin", "clot", "--", "-C", "instrument-coverage"])?
-  let installed = install_executable("tmp/target/debug/clot", "tmp/instrumented")?
+  let installed = install_executable("target/docker/debug/clot", "tmp/instrumented")?
   let profile = "LLVM_PROFILE_FILE=tmp/profiles/%p.profraw"
   let scripts = env(profile, "tmp/instrumented", "run", "scripts/test.clot")
   let suites = ["examples/ip-info.clot", "examples/readiness.clot"] | map { file => env(profile, "tmp/instrumented", "test", file, "--coverage") }
@@ -215,7 +207,7 @@ pub fn benchmark_prepare() -> Result<String> {
 }
 
 fn sandbox(script: String) -> Result<String> {
-  nix("develop", ".#bench", "--command", "sandbox", "env", curl_flags()?, "./bin/clot", "run", script)
+  nix("develop", ".#bench", "--command", "sandbox", "./bin/clot", "run", script)
 }
 
 fn compare(script: String) -> Result<String> {
@@ -223,7 +215,7 @@ fn compare(script: String) -> Result<String> {
   let clean = exec(["rm", "-rf", "tmp/bench"])
   let dirs = ["ocaml", "rust", "blood"] | map { lang => make_dir_all(path_join("tmp/bench", lang))? }
   let ocaml = exec(["cp", "-R", "../ocaml/src", "tmp/bench/ocaml/"])
-  let rust = exec(["cp", "-R", "src", "Cargo.toml", "Cargo.lock", "tmp/bench/rust/"])
+  let rust = exec(["cp", "-R", "src", "build.rs", "Cargo.toml", "Cargo.lock", "tmp/bench/rust/"])
   let reference = git("archive", "--output=tmp/bench/reference.tar", "7de039cc2965f54c0ad8e8841c835b9a9f8c4a8a", "compiler")
   let blood_src = tar("-xf", "tmp/bench/reference.tar", "-C", "tmp/bench/blood")
   let compiled = sandbox("scripts/compilers.clot")? | print

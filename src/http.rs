@@ -1,7 +1,6 @@
 use crate::model::{Expr, Module, Outcome, Value, error};
 use crate::runtime::Runtime;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::CString;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
@@ -35,7 +34,7 @@ struct Request<'a> {
     verb: &'a str,
     url: &'a str,
     body: &'a str,
-    headers: Vec<CString>,
+    headers: Vec<(&'a str, &'a str)>,
     timeout_ms: u64,
     operation: Operation<'a>,
 }
@@ -108,7 +107,7 @@ fn parse<'a>(name: &str, args: &'a [Value]) -> Result<Request<'a>, Error> {
     })
 }
 
-fn header(value: &Value) -> Result<CString, Error> {
+fn header(value: &Value) -> Result<(&str, &str), Error> {
     let Value::Record(fields) = value else {
         return Err(Invalid("expected HTTP header"));
     };
@@ -121,16 +120,11 @@ fn header(value: &Value) -> Result<CString, Error> {
         || !name
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^`|~".contains(&c))
-        || value.contains(['\r', '\n'])
+        || value.contains(['\r', '\n', '\0'])
     {
         return Err(Invalid("invalid HTTP header"));
     }
-    let line = if value.is_empty() {
-        format!("{name};")
-    } else {
-        format!("{name}: {value}")
-    };
-    CString::new(line).map_err(|_| Invalid("invalid HTTP header"))
+    Ok((name, value))
 }
 
 fn fetch(request: &Request<'_>, url: &str, runtime: &Runtime) -> Result<Reply, Error> {

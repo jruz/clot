@@ -3,7 +3,7 @@ use clot::{Value, compile, invoke};
 #[test]
 fn run_frozen_workloads_without_recompilation() {
     for workload in ["stop", "ui"] {
-        let root = format!("benchmarks/fixtures/{workload}");
+        let root = format!("tests/fixtures/benchmarks/{workload}");
         let file = format!("{root}/policy.clot");
         let policy = std::fs::read_to_string(&file).unwrap();
         let program = compile(&file, &policy).unwrap();

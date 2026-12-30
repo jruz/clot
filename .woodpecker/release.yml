@@ -3,29 +3,13 @@ when:
     branch: main
 
 steps:
-  - name: PACKAGE
-    image: bash
-    commands:
-      - nix develop .#ci --no-update-lock-file --command clot package "$RELEASE_VERSION"
   - name: PUBLISH
     image: bash
     environment:
       GITHUB_TOKEN:
         from_secret: GITHUB_TOKEN
     commands:
-      - nix develop .#ci --no-update-lock-file --command clot verify-package "$RELEASE_VERSION"
       - nix develop --no-update-lock-file --command gh auth setup-git --hostname github.com
       - nix develop --no-update-lock-file --command git config --local user.name 'Woodpecker Bot'
       - nix develop --no-update-lock-file --command git config --local user.email 'bot@jruz.io'
-      - nix develop --no-update-lock-file --command jq --exit-status --arg version "$RELEASE_VERSION" '.version != $version' release.json
-      - cp target/dist/release.json release.json
-      - >-
-        nix develop --no-update-lock-file --command git commit --only --message "[tool] Release: $RELEASE_VERSION" -- release.json
-      - nix develop --no-update-lock-file --command git push --atomic "https://github.com/$CI_REPO.git" HEAD:refs/heads/main "HEAD:refs/tags/v$RELEASE_VERSION"
-      - >-
-        nix develop --no-update-lock-file --command gh release create "v$RELEASE_VERSION"
-        --repo "$CI_REPO" --verify-tag --generate-notes
-        --notes "Linux binaries are static. macOS 15+ builds are ad-hoc signed, not notarized, and have not been run on macOS."
-        target/dist/clot-linux-x86_64 target/dist/clot-linux-aarch64
-        target/dist/clot-macos-x86_64 target/dist/clot-macos-aarch64
-        target/dist/release.json
+      - nix develop --no-update-lock-file --command just release publish "$RELEASE_VERSION"

@@ -1,6 +1,6 @@
 [package]
 name = "clot"
-version = "0.4.0+dev"
+version = "0.4.0"
 edition = "2024"
 
 [dependencies]
@@ -8,5 +8,26 @@ libc = "=0.2.192"
 regex = "=1.13.2"
 serde_json = "=1.0.157"
 thiserror = "=2.0.27"
+ureq = { version = "3.6.1", default-features = false, features = ["rustls"] }
 
 [workspace]
+
+[build-dependencies]
+thiserror = "=2.0.27"
+
+[profile.release]
+codegen-units = 1
+lto = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.fast]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+incremental = true

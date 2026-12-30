@@ -6,12 +6,12 @@ Record the original invocation, working directory, required environment **names*
 
 `clot FILE` now runs the script. If a build step expects C source on stdout, use `clot emit-c FILE` instead. For script arguments, use `clot FILE ARGS...` or `clot run FILE -- ARGS...`.
 
-| Probe | v0.3.0 | v0.4.0 |
-| --- | --- | --- |
-| Bare `post-merge` in a command | Two arguments: `post`, `-merge` | One argument: `post-merge` |
-| Final value `""` | One newline | Zero bytes |
-| Successful command in a pipeline | Drops child stderr | Forwards child stderr separately from stdout |
-| Uncaught command failure with status 7 | Clot exits 1 | Clot exits 7 |
+| Probe                                  | v0.3.0                          | v0.4.0                                       |
+| -------------------------------------- | ------------------------------- | -------------------------------------------- |
+| Bare `post-merge` in a command         | Two arguments: `post`, `-merge` | One argument: `post-merge`                   |
+| Final value `""`                       | One newline                     | Zero bytes                                   |
+| Successful command in a pipeline       | Drops child stderr              | Forwards child stderr separately from stdout |
+| Uncaught command failure with status 7 | Clot exits 1                    | Clot exits 7                                 |
 
 For compatibility with v0.3.0, write `git hook run "post-merge"`. To check argument boundaries without running a hook, save this as `args.clot`:
 
@@ -74,12 +74,12 @@ Expect `preview`. For `exec`, `capture` and `inherit`, append a working director
 
 ## Map the original interface
 
-| Source pattern | Clot starting point |
-| --- | --- |
+| Source pattern                                           | Clot starting point                                                     |
+| -------------------------------------------------------- | ----------------------------------------------------------------------- |
 | Shell positional parameter or TypeScript argument parser | Typed `main` parameters; compare generated help with the original flags |
-| Just recipe | Public task; call private helpers for shared steps |
-| Nushell records or TypeScript JSON | Define a record type and decode into it before filtering or mapping |
-| Shell pipeline | Use value pipelines for data; keep process boundaries explicit |
+| Just recipe                                              | Public task; call private helpers for shared steps                      |
+| Nushell records or TypeScript JSON                       | Define a record type and decode into it before filtering or mapping     |
+| Shell pipeline                                           | Use value pipelines for data; keep process boundaries explicit          |
 
 ## Replace shell interpolation with arguments
 
