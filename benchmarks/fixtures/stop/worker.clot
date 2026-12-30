@@ -1,0 +1,18 @@
+import "./policy" as policy
+
+fn serve() -> Result<String> {
+  let line = read_line()
+  let output = match line {
+    "quit" => "",
+    _ => [policy.evaluate(line)?, "\n"] | join ""
+  }
+  let sent = write_stdout(output)
+  match line {
+    "quit" => "",
+    _ => serve()?
+  }
+}
+
+fn main() {
+  serve()?
+}
