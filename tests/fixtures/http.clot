@@ -1,0 +1,33 @@
+test "strict responses reject failure status" {
+  mock http_get "https://example.invalid/items" { status: 403 body: "private" }
+  assert http_get("https://example.invalid/items") is Err
+}
+
+test "explicit responses keep rejection bodies and headers" {
+  mock http_request "PATCH" "https://example.invalid/items" {
+    status: 422
+    header: "X-Id" => "one"
+    header: "X-Id" => "two"
+    body: "rejected"
+  }
+  let response = http_request("PATCH", "https://example.invalid/items", "", [], 1000)?
+  assert response.status == "422"
+  assert response.body == "rejected"
+  assert response.headers | last?.value == "two"
+}
+
+test "mocked downloads return metadata without a destination directory" {
+  mock http_download "https://example.invalid/items" { status: 299 body: "ok" }
+  assert http_download("https://example.invalid/items", "absent/file")?.status == "299"
+}
+
+test "pagination follows same-origin links" {
+  mock http_get "https://example.invalid/items" { status: 200 body: "{\"meta\":{\"next_page_url\":\"/next\"}}" }
+  mock http_get "https://example.invalid/next" { status: 200 body: "{\"meta\":{\"next_page_url\":null}}" }
+  assert http_pages("https://example.invalid/items", 2)? | length == 2
+}
+
+test "pagination refuses a different origin" {
+  mock http_get "https://example.invalid/items" { status: 200 body: "{\"meta\":{\"next_page_url\":\"https://other.invalid/next\"}}" }
+  assert http_pages("https://example.invalid/items", 2) is Err
+}
