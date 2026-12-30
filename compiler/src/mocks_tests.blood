@@ -37,7 +37,7 @@ test "canonical mocks match arguments in order and track nested and pipeline cal
         }
     "#)?
     provide { std.sys.Host, std.tasks.PoolTasks, Transport } {
-        for item in m.cases { run_case(m, item, [], Hits {}, 2)? }
+        for item in m.cases { run_case(m, item, [], Hits {}, SystemInputs { cpu_count: 2 })? }
     }
 }
 
@@ -50,7 +50,7 @@ test "unmatched mocks and incorrect call assertions fail" {
     "#)?
     provide { std.sys.Host, std.tasks.PoolTasks, Transport } {
         for item in m.cases {
-            let result = try run_case(m, item, [], Hits {}, 2)
+            let result = try run_case(m, item, [], Hits {}, SystemInputs { cpu_count: 2 })
             assert result.is_err()
         }
     }
@@ -75,6 +75,6 @@ test "parallel jobs inherit test external mocks and return only their own calls"
         }
     "#)?
     provide { std.sys.Host, std.tasks.PoolTasks, Transport } {
-        for item in m.cases { run_case(m, item, [], Hits {}, 2)? }
+        for item in m.cases { run_case(m, item, [], Hits {}, SystemInputs { cpu_count: 2 })? }
     }
 }

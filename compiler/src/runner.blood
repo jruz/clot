@@ -9,8 +9,9 @@ priv fn run_tests(tests: Module, sources: Vec<SourceFile>, allowed: Vec<str>, co
     let hits = Hits {}
     for _ in tests.points { hits.flags.push(std.sync.Atomic.new(false)) }
     let passed: u64 = 0
+    let inputs = SystemInputs { cpu_count: std.os.cpu_count(), script_path: resolve_script(sources[0].path) }
     for item in tests.cases {
-        run_case(tests, item, allowed, hits, std.os.cpu_count()) catch {
+        run_case(tests, item, allowed, hits, inputs) catch {
             e => {
                 std.sys.Stdio.write_out("FAIL ${item.title}\n")?
                 report_linked(sources, e)
@@ -26,8 +27,8 @@ priv fn run_tests(tests: Module, sources: Vec<SourceFile>, allowed: Vec<str>, co
     if failed == 0 { 0 } else { 1 }
 }
 
-priv fn run_case(m: Module, item: Case, allowed: Vec<str>, hits: Hits, cpu_count: u64) needs { std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
-    let effects = Effects { testing: true, inherited: if allowed.is_empty() { [] } else { inherited_environment(m) }, overrides: item.overrides.clone(), system: SystemInputs { cpu_count }, allowed: allowed.clone(), mocks: item.mocks.clone(), http: item.http.clone() }
+priv fn run_case(m: Module, item: Case, allowed: Vec<str>, hits: Hits, inputs: SystemInputs) needs { std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
+    let effects = Effects { testing: true, inherited: if allowed.is_empty() { [] } else { inherited_environment(m) }, overrides: item.overrides.clone(), system: inputs.clone(), allowed: allowed.clone(), mocks: item.mocks.clone(), http: item.http.clone() }
     let result = evaluate(m, item.block, Map.new(), mut effects, hits, 0) catch {
         ScriptExit { at, .. } => { fail Diagnostic { at, message: "cannot exit during a test" } },
         _ => ?,
@@ -36,6 +37,7 @@ priv fn run_case(m: Module, item: Case, allowed: Vec<str>, hits: Hits, cpu_count
 }
 
 priv fn run_entry(graph: Linker, body: Block, move locals: Map<str, Value>, mut effects: Effects, at: u64) -> u8 needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
+    effects.system.script_path = resolve_script(graph.sources[0].path)
     let value = evaluate(graph.program, body, move locals, mut effects, Hits {}, 0) catch {
         ScriptExit { code, .. } => { return code },
         _ => ?,

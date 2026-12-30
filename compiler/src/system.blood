@@ -1,7 +1,17 @@
 namespace clot
 
+priv fn resolve_script(path: str) -> Option<str> needs { Transport } {
+    provide { std.mem.Arena } {
+        let input = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => { return .None } }
+        let .Some(resolved) = Transport.resolve(input, .None) else { return .None }
+        defer Transport.release(resolved)
+        (try resolved.to_str()).ok()
+    }
+}
+
 priv struct SystemInputs {
     cpu_count: u64,
+    script_path: Option<str> = .None,
     stdin_terminal: bool = false,
     stdout_terminal: bool = false,
     stderr_terminal: bool = false,
@@ -46,16 +56,17 @@ priv fn system_inputs(args: Vec<str>, typed: bool, access_env: bool) -> Option<S
 }
 
 priv enum SystemOp {
-    CpuCount, Pid, IsTerminal, MakeDir, ReadFile, WriteFile, ListDir, WalkFiles, IsFile, IsDir, Exists, CreateDirAll,
+    CpuCount, Pid, ScriptPath, IsTerminal, MakeDir, ReadFile, WriteFile, ListDir, WalkFiles, IsFile, IsDir, Exists, CreateDirAll,
     Sha256Sri, InstallExecutable,
     Join, Parent, Name, Stem, Extension,
-    Env, EnvConfig { schema: str }, Cli { schema: str },
+    Env, EnvOptional, EnvConfig { schema: str }, Cli { schema: str },
 }
 
 priv fn system_builtin(id: str) -> Option<SystemOp> {
     match id {
         "cpu_count" => .Some(.CpuCount),
         "pid" => .Some(.Pid),
+        "script_path" => .Some(.ScriptPath),
         "is_terminal" => .Some(.IsTerminal),
         "make_dir_all" => .Some(.MakeDir),
         "read_file" => .Some(.ReadFile),
@@ -74,6 +85,7 @@ priv fn system_builtin(id: str) -> Option<SystemOp> {
         "path_join" => .Some(.Join),
         "path_parent" => .Some(.Parent),
         "env" => .Some(.Env),
+        "env_optional" => .Some(.EnvOptional),
         "env_config" => .Some(.EnvConfig("")),
         "cli" => .Some(.Cli("")),
         _ => .None,
@@ -82,7 +94,7 @@ priv fn system_builtin(id: str) -> Option<SystemOp> {
 
 priv fn system_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token, op: SystemOp) -> str fails { Diagnostic } {
     expect(mut p, "(")?
-    if op is .CpuCount || op is .Pid {
+    if op is .CpuCount || op is .Pid || op is .ScriptPath {
         expect(mut p, ")")?
         let ty = if op is .Pid { "Int" } else { "String" }
         return instruction(mut b, t, ty, .System(op.clone()))
@@ -105,6 +117,7 @@ priv fn system_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token, op: Sy
     expect(mut p, ")")?
     let ty = match op {
         .IsTerminal => "Bool",
+        .EnvOptional => "Result<Option<String>>",
         .Join | .Extension => "String",
         .ListDir | .WalkFiles => "Result<List<String>>",
         .IsFile | .IsDir | .Exists => "Result<Bool>",
@@ -168,6 +181,10 @@ priv fn system_value(m: Module, op: SystemOp, mut stack: Vec<Value>, effects: Ef
     match op {
         .CpuCount => .Text("${effects.system.cpu_count}"),
         .Pid => .Number(std.json.Number { text: "${std.os.current_pid()}" }),
+        .ScriptPath => {
+            let .Some(path) = effects.system.script_path else { fail Diagnostic { at, message: "cannot resolve entry script path" } }
+            .Text(path.clone())
+        },
         .IsTerminal => {
             let stream = as_text(stack.pop()?, at)?
             match stream {
@@ -220,10 +237,14 @@ priv fn system_value(m: Module, op: SystemOp, mut stack: Vec<Value>, effects: Ef
             }
             .Text(parent)
         },
-        .Env => {
+        .Env | .EnvOptional => {
             let arg = as_text(stack.pop()?, at)?
             let .Some(entry) = effects.system.env.lookup(arg) else { return invalid("environment access denied; pass --allow-env $arg", at) }
-            let .Some(value) = entry else { return invalid("missing environment variable: $arg", at) }
+            let .Some(value) = entry else {
+                if op is .EnvOptional { return absent() }
+                return invalid("missing environment variable: $arg", at)
+            }
+            if op is .EnvOptional { return .Variant { tag: "Some", payload: [.Text(value)] } }
             .Text(value)
         },
         .MakeDir => {
