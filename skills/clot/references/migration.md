@@ -34,6 +34,11 @@ Declare the executable with `extern` and pass one string per argument.
 - Use `pid()` for the current process ID. Use `is_terminal("stdout")` to select interactive output. It also accepts `stdin` and `stderr`.
 - Use ASCII escapes such as `"\x00"` for NUL and `"\x1f"` for a unit separator.
 - Use `http_post_response(url, body, headers, 10000)?` to inspect non-2xx statuses. The timeout is in milliseconds. The status field is a string. Transport failures still propagate.
+- Spread lists with `["git", "log", ...args]` to keep empty arguments intact.
+- Use `fn main(...args: List<String>) raw` for proxies that handle their own help. The script receives even leading `--help` and `--`.
+- Use `inherit_status(argv)` to inherit the terminal and return the child exit code as an integer. Pipe it to `exit` for a transparent proxy. Use `write_stdout(text)` for output without a newline.
+- Use `script_path()` for the resolved entry script. Read an optional granted key with `env_optional("KEY")?`. Missing keys return None; denied access remains an error.
+- Use `http_request(method, url, body, headers, 10000)?` for GET, POST, PUT, PATCH or DELETE. Mock the literal method before the URL in tests.
 - Quote exact executable names such as `extern "ssh-add"`. Declare absolute paths separately.
 - Pipe `output.stderr | eprint` to write verbatim. Use `output.status | exit` for a status from 0 to 255.
 - Pipe a string list through `unique` to retain the first occurrence of each value. Pipe any list through `length` for an `Int` count.
