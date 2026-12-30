@@ -1,8 +1,0 @@
-Package {
-    name: "clot",
-    entry: "clot.main",
-    ffi: Ffi {
-        symbols: ["clot_http_*", "clot_regex_captures", "chdir", "realpath", "free", "isatty"],
-        common: Link { c_sources: ["http.c", "regex.c"], libs: ["curl"] },
-    },
-}
