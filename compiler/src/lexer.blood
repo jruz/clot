@@ -13,9 +13,23 @@ priv fn letter(c: u8) -> bool {
 
 priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
 
+priv fn ascii_escape(s: str, i: u64) -> std.text.Ascii fails { Diagnostic } {
+    let invalid = Diagnostic { at: i, message: "expected two hex digits after \\x (00-7F)" }
+    if i + 2 >= s.len() { fail invalid }
+    let .Some(high) = std.enc.hex_nibble(s.byte(i + 1)) else { fail invalid }
+    let .Some(low) = std.enc.hex_nibble(s.byte(i + 2)) else { fail invalid }
+    let .Some(byte) = std.text.Ascii.check(high * 16 + low) else { fail invalid }
+    byte
+}
+
 priv fn string_escape(s: str, mut i: u64) -> str fails { Diagnostic } {
+    if s.byte(i) == 'x' {
+        let value = ""
+        std.text.push_ascii(mut value, ascii_escape(s, i)?)
+        i += 3
+        return value
+    }
     let tail = s[i..s.len()]
-    if tail.starts_with("x1b") || tail.starts_with("x1B") { i += 3; return "\x1b" }
     if tail.starts_with("u001b") || tail.starts_with("u001B") { i += 5; return "\x1b" }
     let c = s.byte(i)
     i += 1
