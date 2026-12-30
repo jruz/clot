@@ -63,6 +63,7 @@ priv fn inspect_system(mut plan: Inspection, graph: Linker, at: u64, op: SystemO
             let fields = graph.program.records.get(schema)?
             for id in fields.keys_view() { note(mut plan, graph, at, "ENV", id) }
         },
+        .IsTerminal => note(mut plan, graph, at, "TERMINAL", target(stack.pop()?)),
         .Env => note(mut plan, graph, at, "ENV", target(stack.pop()?)),
         .ReadFile | .ListDir | .WalkFiles | .IsFile | .IsDir | .Exists | .Sha256Sri => {
             note(mut plan, graph, at, "READ", target(stack.pop()?))
