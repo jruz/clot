@@ -124,7 +124,7 @@ priv fn inspect_block(mut plan: Inspection, graph: Linker, b: Block, move locals
             .Literal(s) => Value.Text(s.clone()),
             .Load(id) => if locals.lookup(id) is .Some(v) { v } else { .Unit },
             .Bind(id) => { locals.insert(id.clone(), stack.pop()?); continue },
-            .List(n) => collect_list(mut stack, n)?,
+            .List(spreads) => collect_list(mut stack, spreads)?,
             .Record { fields, update } => collect_record(mut stack, fields, update)?,
             .Field(id) => {
                 if stack.pop()? is .Record(fields) && fields.lookup(id) is .Some(field) { field } else { .Unit }

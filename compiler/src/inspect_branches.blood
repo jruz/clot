@@ -2,7 +2,7 @@ namespace clot
 
 priv fn known(value: Value) -> bool {
     match value {
-        .Unit | .Err { .. } => false,
+        .Unit | .UnknownSpread | .Err { .. } => false,
         .List(items) => items.all { item => known(item) },
         .Variant { payload, .. } => payload.all { item => known(item) },
         .Record(fields) => {
@@ -44,8 +44,12 @@ priv fn inspect_transform(mut plan: Inspection, graph: Linker, closure: Closure,
         let output: Vec<Value> = []
         let complete = true
         for item in items {
-            scope.insert(id.clone(), item.clone())
+            let unknown = item is .UnknownSpread
+            plan.conditional = outer || unknown
+            scope.insert(id.clone(), if unknown { .Unit } else { item.clone() })
             let result = inspect_block(mut plan, graph, closure.body, scope.clone(), depth+1)?
+            plan.conditional = outer
+            if unknown { output.push(.UnknownSpread); continue }
             if !closure.filter { output.push(result); continue }
             if result is .Bool(include) {
                 if include { output.push(item.clone()) }

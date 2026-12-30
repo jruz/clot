@@ -17,27 +17,42 @@ priv fn list_literal(mut p: Parser, mut m: Module, mut b: Block, start: Token) -
     let target = b.target.clone()
     b.target = if target.starts_with("List<") { list_element(start, target)? } else { "" }
     let element = ""
-    let count: u64 = 0
+    let spreads: Vec<bool> = []
     while !accept(mut p, "]") {
-        if count == 0 { element = expression(mut p, mut m, mut b)? } else {
-            expected_expression(mut p, mut m, mut b, element)?
+        let token = peek(p)
+        let spread = accept(mut p, "...")
+        if spreads.is_empty() {
+            if spread { b.target = target.clone() }
+            let ty = expression(mut p, mut m, mut b)?
+            element = if spread { list_element(token, ty)? } else { ty }
+        } else {
+            let expected = if spread { "List<$element>" } else { element.clone() }
+            expected_expression(mut p, mut m, mut b, expected)?
         }
-        count += 1
+        spreads.push(spread)
         if !accept(mut p, ",") {
             expect(mut p, "]")?
             break
         }
     }
-    if count == 0 {
+    if spreads.is_empty() {
         if b.target.is_empty() { fail problem(start, "cannot infer empty list element type") }
         element = b.target.clone()
     }
     b.target = target
-    instruction(mut b, start, "List<$element>", .List(count))
+    instruction(mut b, start, "List<$element>", .List(spreads))
 }
 
-priv fn collect_list(mut stack: Vec<Value>, count: u64) -> Value fails { NotFound } {
-    let items = stack.slice(stack.len()-count, stack.len())
-    for _ in 0..count { let _ = stack.pop()? }
+priv fn collect_list(mut stack: Vec<Value>, spreads: Vec<bool>) -> Value fails { NotFound } {
+    let start = stack.len()-spreads.len()
+    let items: Vec<Value> = []
+    for i in 0..spreads.len() {
+        let value = stack.replace(start+i, .Unit)?
+        if !spreads[i] { items.push(value); continue }
+        if value is .List(values) {
+            for item in values { items.push(item.clone()) }
+        } else { items.push(.UnknownSpread) }
+    }
+    for _ in spreads { let _ = stack.pop()? }
     .List(items)
 }

@@ -33,7 +33,7 @@ priv enum Op {
     Argv { mode: ProcessMode, scope: ProcessScope }, External { command: Command }, Decode { format: InputFormat, schema: str }, Encode,
     Http { request: HttpOp },
     System { builtin: SystemOp },
-    List { count: u64 }, Transform { closure: Closure }, TextStage { stage: TextStage },
+    List { spreads: Vec<bool> }, Transform { closure: Closure }, TextStage { stage: TextStage },
     Int { value: u64 }, Bool { value: bool }, Compare { negate: bool }, Order { greater: bool },
     Read, Print, WriteStdout, Eprint, Exit, Fail, ParseIp, Lines, Words, First, Last, Equal, IsErr,
 }

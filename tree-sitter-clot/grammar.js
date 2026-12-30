@@ -88,7 +88,8 @@ module.exports = grammar({
     closure: $ => seq('{', field('parameter', $.identifier), optional(seq(':', $.type_reference)), '=>', $._expression, '}'),
 
     _primary: $ => choice($.identifier, $.string, $.multiline_string, $.number, $.boolean, $.list, $.record, $.match),
-    list: $ => seq('[', optional(commaList($._expression)), ']'),
+    list: $ => seq('[', optional(commaList(choice($._expression, $.spread))), ']'),
+    spread: $ => seq('...', $._expression),
     record: $ => seq(optional(field('type', $.identifier)), fields($.field)),
     field: $ => seq(field('name', $._key), ':', field('value', $._expression)),
     _key: $ => choice($.identifier, $.string),

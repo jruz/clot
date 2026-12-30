@@ -89,8 +89,8 @@ priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: 
                 let lhs = stack.pop()?
                 stack.push(.Bool((lhs == rhs) != negate))
             },
-            .List(count) => {
-                let list = collect_list(mut stack, count)?
+            .List(spreads) => {
+                let list = collect_list(mut stack, spreads)?
                 stack.push(list)
             },
             .Transform(closure) => {

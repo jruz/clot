@@ -2,7 +2,7 @@ namespace clot
 
 @derive(std.Eq)
 priv enum Value {
-    Unit,
+    Unit, UnknownSpread,
     Bool { value: bool },
     Number { value: std.json.Number },
     Text { text: str },
@@ -51,6 +51,7 @@ priv fn source_name(id: str) -> str {
 
 priv fn display(value: Value) -> str {
     match value {
+        .UnknownSpread => "<dynamic>",
         .Unit => "()",
         .Bool(flag) => if flag { "true" } else { "false" },
         .Number(number) => number.text.clone(),
