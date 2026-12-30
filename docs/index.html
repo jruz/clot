@@ -190,6 +190,8 @@ clot context tasks.clot tasks.clot::build --json
 clot effects tasks.clot --json
 clot fingerprint tasks.clot --json</code></pre>
         <p>Use <code>inspect</code>, <code>dependencies</code>, <code>callers</code> or <code>impact</code> in place of <code>context</code>. A bodyless public function lets clients type-check before its sibling <code>.impl.clot</code> file exists. Declare <code>needs {}</code> to require purity.</p>
+        <p>Grant environment access per key with <code>clot --allow-env HOME FILE</code> or <code>#!/usr/bin/env -S clot --allow-env HOME</code>. Read it with <code>env("HOME")?</code>. Use <code>pid()</code> for the process ID and <code>is_terminal("stdout")</code> to detect redirection. String literals accept ASCII escapes from <code>\x00</code> through <code>\x7F</code>.</p>
+        <p>Use <code>http_post_response(url, body, headers, 10000)?</code> to inspect non-2xx status strings with a ten-second timeout. Transport errors still propagate.</p>
         <p>Quote exact command names such as <code>extern "ssh-add"</code>. Use <code>eprint</code> for verbatim stderr and <code>exit</code> for a status from 0 to 255. Put argument help after <code>//</code> on the parameter line. The <code>unique</code> pipeline keeps strings in first-seen order. Use <code>length</code> to count items in any list.</p>
         <p>Inspect linked functions without running them. Each <code>path::name</code> definition lists direct dependencies, callers and call sites. Check <code>unknown</code> for edges outside the graph, such as child processes. Source offsets count UTF-8 bytes from the start of each file; ends are exclusive.</p>
       </section>

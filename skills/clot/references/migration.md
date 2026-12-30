@@ -30,6 +30,10 @@ Run `clot args.clot` on v0.4.0. Expect `<post-merge><-n><--show-current>`.
 Declare the executable with `extern` and pass one string per argument.
 
 - Use `exec(argv)` to transform successful stdout. Clot forwards stderr separately.
+- Read a named environment variable with `env("HOME")?`. Grant it with `clot --allow-env HOME FILE` or `#!/usr/bin/env -S clot --allow-env HOME`. Repeat the flag for each key.
+- Use `pid()` for the current process ID. Use `is_terminal("stdout")` to select interactive output. It also accepts `stdin` and `stderr`.
+- Use ASCII escapes such as `"\x00"` for NUL and `"\x1f"` for a unit separator.
+- Use `http_post_response(url, body, headers, 10000)?` to inspect non-2xx statuses. The timeout is in milliseconds. The status field is a string. Transport failures still propagate.
 - Quote exact executable names such as `extern "ssh-add"`. Declare absolute paths separately.
 - Pipe `output.stderr | eprint` to write verbatim. Use `output.status | exit` for a status from 0 to 255.
 - Pipe a string list through `unique` to retain the first occurrence of each value. Pipe any list through `length` for an `Int` count.
