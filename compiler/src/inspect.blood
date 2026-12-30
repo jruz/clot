@@ -83,7 +83,7 @@ priv fn inspect_system(mut plan: Inspection, graph: Linker, at: u64, op: SystemO
             if base is .Text(a) && child is .Text(b) { return .Text(std.path.join(a, b)) }
         },
         .Name | .Stem | .Extension | .Parent => { let _ = stack.pop()? },
-        .CpuCount => (),
+        .CpuCount | .Pid => (),
     }
     .Unit
 }
