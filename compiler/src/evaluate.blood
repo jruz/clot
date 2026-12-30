@@ -14,7 +14,7 @@ priv fn exit_code(value: Value, at: u64) -> u8 fails { Diagnostic } {
 priv struct TailCall { args: Vec<Value>, at: u64 }
 priv struct Raised { value: Value }
 
-priv fn evaluate(m: Module, b: Block, move locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { ScriptExit, Diagnostic } {
+priv fn evaluate(m: Module, b: Block, move locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64) -> Value needs { std.os.Libc, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { ScriptExit, Diagnostic } {
     eval_ops(m, b, mut locals, mut effects, hits, depth, "") catch {
         TailCall { at, .. } => { fail Diagnostic { at, message: "unexpected tail call" } },
         Raised { value } => value,
@@ -23,7 +23,7 @@ priv fn evaluate(m: Module, b: Block, move locals: Map<str, Value>, mut effects:
     }
 }
 
-priv fn call(m: Module, id: str, mut stack: Vec<Value>, mut effects: Effects, hits: Hits, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { ScriptExit, Diagnostic, NotFound } {
+priv fn call(m: Module, id: str, mut stack: Vec<Value>, mut effects: Effects, hits: Hits, depth: u64, at: u64) -> Value needs { std.os.Libc, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { ScriptExit, Diagnostic, NotFound } {
     if depth >= 128 { fail Diagnostic { at, message: "call depth exceeded" } }
     let .Some(f) = m.signatures.get_view(id) else { fail Diagnostic { at, message: "unknown function $id" } }
     let .Some(body) = m.routines.get_view(id) else { fail Diagnostic { at, message: "missing function body" } }
@@ -65,7 +65,7 @@ priv fn match_key(input: Value) -> str {
     match input { .Text(_) | .Bool(_) => display(input), .Variant { tag, .. } => tag.clone(), _ => "" }
 }
 
-priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64, at: u64, tail: str) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { TailCall, ScriptExit, Raised, Diagnostic, NotFound } {
+priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64, at: u64, tail: str) -> Value needs { std.os.Libc, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { TailCall, ScriptExit, Raised, Diagnostic, NotFound } {
     let key = match_key(input)
     for arm in arms {
         if !arm.keys.is_empty() && !arm.keys.contains(key) { continue }
@@ -86,7 +86,7 @@ priv fn run_command(cmd: Command, effects: Effects, mut stack: Vec<Value>) needs
     stack.push(value)
 }
 
-priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64, tail: str) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { TailCall, ScriptExit, Raised, Diagnostic, NotFound } {
+priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64, tail: str) -> Value needs { std.os.Libc, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { TailCall, ScriptExit, Raised, Diagnostic, NotFound } {
     let stack: Vec<Value> = []
     let remaining = b.ops.len()
     let suffix: u64 = if remaining > 0 && b.ops[remaining-1].op is .Unwrap { 1 } else { 0 }

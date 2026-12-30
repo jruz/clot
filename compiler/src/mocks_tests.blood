@@ -36,7 +36,7 @@ test "canonical mocks match arguments in order and track nested and pipeline cal
             assert wrapper("a") == "a"
         }
     "#)?
-    provide { std.sys.Host, std.tasks.PoolTasks, Transport } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, Transport } {
         for item in m.cases { run_case(m, item, [], Hits {}, SystemInputs { cpu_count: 2 })? }
     }
 }
@@ -48,7 +48,7 @@ test "unmatched mocks and incorrect call assertions fail" {
         test "missing" { assert called f(_) }
         test "wrong count" { assert f(1) == 1 assert called f(1) == 2 }
     "#)?
-    provide { std.sys.Host, std.tasks.PoolTasks, Transport } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, Transport } {
         for item in m.cases {
             let result = try run_case(m, item, [], Hits {}, SystemInputs { cpu_count: 2 })
             assert result.is_err()
@@ -74,7 +74,7 @@ test "parallel jobs inherit test external mocks and return only their own calls"
             assert fetch("a")? == "two"
         }
     "#)?
-    provide { std.sys.Host, std.tasks.PoolTasks, Transport } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, Transport } {
         for item in m.cases { run_case(m, item, [], Hits {}, SystemInputs { cpu_count: 2 })? }
     }
 }

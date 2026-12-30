@@ -27,7 +27,7 @@ priv fn run_tests(tests: Module, sources: Vec<SourceFile>, allowed: Vec<str>, co
     if failed == 0 { 0 } else { 1 }
 }
 
-priv fn run_case(m: Module, item: Case, allowed: Vec<str>, hits: Hits, inputs: SystemInputs) needs { std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
+priv fn run_case(m: Module, item: Case, allowed: Vec<str>, hits: Hits, inputs: SystemInputs) needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
     let effects = Effects { testing: true, inherited: if allowed.is_empty() { [] } else { inherited_environment(m) }, overrides: item.overrides.clone(), system: inputs.clone(), allowed: allowed.clone(), mocks: item.mocks.clone(), http: item.http.clone() }
     let result = evaluate(m, item.block, Map.new(), mut effects, hits, 0) catch {
         ScriptExit { at, .. } => { fail Diagnostic { at, message: "cannot exit during a test" } },
@@ -36,7 +36,7 @@ priv fn run_case(m: Module, item: Case, allowed: Vec<str>, hits: Hits, inputs: S
     if result is .Err { at, message, .. } { fail Diagnostic { at, message: message.clone() } }
 }
 
-priv fn run_entry(graph: Linker, body: Block, move locals: Map<str, Value>, mut effects: Effects, at: u64) -> u8 needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
+priv fn run_entry(graph: Linker, body: Block, move locals: Map<str, Value>, mut effects: Effects, at: u64) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
     effects.system.script_path = resolve_script(graph.sources[0].path)
     let value = evaluate(graph.program, body, move locals, mut effects, Hits {}, 0) catch {
         ScriptExit { code, .. } => { return code },
@@ -52,7 +52,7 @@ priv fn run_entry(graph: Linker, body: Block, move locals: Map<str, Value>, mut 
     0
 }
 
-priv fn run_main(graph: Linker, end: u64, inputs: SystemInputs) -> u8 needs { std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
+priv fn run_main(graph: Linker, end: u64, inputs: SystemInputs) -> u8 needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic } {
     let .Some(entry) = graph.program.routines.get_view("main") else { fail Diagnostic { at: end, message: "missing main" } }
     let .Some(signature) = graph.program.signatures.get_view("main") else { fail Diagnostic { at: end, message: "missing main" } }
     let locals = if signature.params.is_empty() { Map.new() } else { bind_arguments(graph.program, signature, inputs.args)? }

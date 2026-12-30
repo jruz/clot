@@ -56,7 +56,7 @@ priv fn system_inputs(args: Vec<str>, typed: bool, access_env: bool) -> Option<S
 }
 
 priv enum SystemOp {
-    CpuCount, Pid, ScriptPath, IsTerminal, MakeDir, ReadFile, WriteFile, ListDir, WalkFiles, IsFile, IsDir, Exists, CreateDirAll,
+    CpuCount, Pid, ScriptPath, IsTerminal, TerminalEvent, MakeDir, ReadFile, WriteFile, ListDir, WalkFiles, IsFile, IsDir, Exists, CreateDirAll,
     Sha256Sri, InstallExecutable,
     Join, Parent, Name, Stem, Extension,
     Env, EnvOptional, EnvConfig { schema: str }, Cli { schema: str },
@@ -68,6 +68,7 @@ priv fn system_builtin(id: str) -> Option<SystemOp> {
         "pid" => .Some(.Pid),
         "script_path" => .Some(.ScriptPath),
         "is_terminal" => .Some(.IsTerminal),
+        "terminal_event" => .Some(.TerminalEvent),
         "make_dir_all" => .Some(.MakeDir),
         "read_file" => .Some(.ReadFile),
         "write_file" => .Some(.WriteFile),
@@ -94,6 +95,10 @@ priv fn system_builtin(id: str) -> Option<SystemOp> {
 
 priv fn system_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token, op: SystemOp) -> str fails { Diagnostic } {
     expect(mut p, "(")?
+    if op is .TerminalEvent {
+        expect(mut p, ")")?
+        return instruction(mut b, t, "Result<String>", .System(op.clone()))
+    }
     if op is .CpuCount || op is .Pid || op is .ScriptPath {
         expect(mut p, ")")?
         let ty = if op is .Pid { "Int" } else { "String" }
@@ -169,7 +174,7 @@ priv fn path_component(op: SystemOp, path: str, at: u64) -> Value {
     .Text(name)
 }
 
-priv fn system_value(m: Module, op: SystemOp, mut stack: Vec<Value>, effects: Effects, at: u64) -> Value needs { std.sys.Fs } fails { Diagnostic, NotFound } {
+priv fn system_value(m: Module, op: SystemOp, mut stack: Vec<Value>, effects: Effects, at: u64) -> Value needs { std.os.Libc, std.sys.Fs } fails { Diagnostic, NotFound } {
     let accesses_files = match op {
         .Sha256Sri | .InstallExecutable => true,
         .MakeDir | .ReadFile | .WriteFile | .ListDir | .WalkFiles | .IsFile | .IsDir | .Exists | .CreateDirAll => true,
@@ -184,6 +189,14 @@ priv fn system_value(m: Module, op: SystemOp, mut stack: Vec<Value>, effects: Ef
         .ScriptPath => {
             let .Some(path) = effects.system.script_path else { fail Diagnostic { at, message: "cannot resolve entry script path" } }
             .Text(path.clone())
+        },
+        .TerminalEvent => {
+            if effects.testing { fail Diagnostic { at, message: "terminal input disabled in tests" } }
+            if effects.timeout_ns != 0 { fail Diagnostic { at, message: "terminal input disabled in parallel jobs" } }
+            if !effects.system.stdin_terminal || !effects.system.stdout_terminal {
+                return invalid("terminal_event requires terminal stdin and stdout", at)
+            }
+            terminal_event(at)
         },
         .IsTerminal => {
             let stream = as_text(stack.pop()?, at)?

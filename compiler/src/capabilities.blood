@@ -32,7 +32,7 @@ priv fn capability(op: Op) -> Option<str> {
         .Read | .Print | .WriteStdout | .Eprint => .Some("stdio"),
         .System(builtin) => match builtin {
             .Join | .Parent | .Name | .Stem | .Extension => .None,
-            .IsTerminal => .Some("stdio"),
+            .IsTerminal | .TerminalEvent => .Some("stdio"),
             .CpuCount | .Pid | .ScriptPath => .Some("system"),
             .Env | .EnvOptional | .EnvConfig { .. } => .Some("env"),
             .Cli { .. } => .Some("cli"),

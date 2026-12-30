@@ -28,7 +28,7 @@ priv fn job_count(value: Value, at: u64) -> u64 fails { Diagnostic } {
     jobs
 }
 
-priv fn parallel_map(jobs: u64, m: Module, closure: Closure, items: Vec<Value>, locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64, options: TaskOptions) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, Raised, ScriptExit } {
+priv fn parallel_map(jobs: u64, m: Module, closure: Closure, items: Vec<Value>, locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64, options: TaskOptions) -> Value needs { std.os.Libc, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { Diagnostic, Raised, ScriptExit } {
     let previous = std.mem.take(mut effects.calls)
     let context = effects.clone()
     effects.calls = previous

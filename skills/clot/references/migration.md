@@ -32,6 +32,8 @@ Declare the executable with `extern` and pass one string per argument.
 - Use `exec(argv)` to transform successful stdout. Clot forwards stderr separately.
 - Read a named environment variable with `env("HOME")?`. Grant it with `clot --allow-env HOME FILE` or `#!/usr/bin/env -S clot --allow-env HOME`. Repeat the flag for each key.
 - Use `pid()` for the current process ID. Use `is_terminal("stdout")` to select interactive output. It also accepts `stdin` and `stderr`.
+- Read `terminal_event()?` on a terminal to handle keys, focus, clicks, scrolling and resizing. Wrap input in a function and mock it in tests. Terminal reads are unavailable in parallel jobs.
+- End an event handler with a direct call to itself to reuse the current frame. The call can be the final expression in a `match` arm. Non-tail recursion still has a depth limit.
 - Use ASCII escapes such as `"\x00"` for NUL and `"\x1f"` for a unit separator.
 - Use `http_post_response(url, body, headers, 10000)?` to inspect non-2xx statuses. The timeout is in milliseconds. The status field is a string. Transport failures still propagate.
 - Spread lists with `["git", "log", ...args]` to keep empty arguments intact.
