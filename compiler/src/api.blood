@@ -44,6 +44,7 @@ priv fn api_entry(graph: Linker, f: Signature) -> ApiEntry {
     }
     let result = api_type(graph.program, f.result)
     let signature = "${info.name}(${std.text.join(params, ", ")})"
+    if f.raw_args { signature.push(" raw") }
     if !result.is_empty() { signature.push(" -> $result") }
     ApiEntry { name: info.name.clone(), signature, result, description: info.description.clone(), arguments: info.arguments.clone(), location: location(source.path, source.source, f.id.at) }
 }

@@ -70,6 +70,7 @@ priv fn signature_identity(graph: Linker, f: Signature) -> str fails { NotFound 
     let exported = graph.exports.get_view(path) is .Some(names) && names.contains(source_name(f.id.text))
     let visiting: Set<str> = Set.new()
     let parts: Vec<str> = ["$exported", "${f.output.is_some()}"]
+    if f.raw_args { parts.push("raw") }
     for p in f.params {
         parts.push(encode_parts([p.id.text.clone(), p.flag.clone(), p.short.clone(), "${p.rest}", type_identity(graph, p.ty.text, mut visiting)?]))
     }

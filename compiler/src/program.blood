@@ -2,7 +2,7 @@ namespace clot
 
 priv struct Variant { owner: str, payload: Option<Token> }
 priv struct Parameter { id: Token, ty: Token, flag: str = "", short: str = "", rest: bool = false }
-priv struct Signature { id: Token, params: Vec<Parameter>, output: Option<Token>, result: str, capabilities: Option<Vec<str>>, start: u64, declaration: u64, end: u64 }
+priv struct Signature { id: Token, raw_args: bool, params: Vec<Parameter>, output: Option<Token>, result: str, capabilities: Option<Vec<str>>, start: u64, declaration: u64, end: u64 }
 priv struct Module {
     cache_write_failed: bool = false,
     declarations: Vec<str> = [],

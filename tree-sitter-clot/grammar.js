@@ -33,7 +33,7 @@ module.exports = grammar({
 
     function_declaration: $ => seq(
       optional('pub'), 'fn', field('name', $.identifier), '(', optional(commaList($.parameter)), ')',
-      optional(seq('->', field('result', $.type_reference))), field('body', $.block),
+      optional('raw'), optional(seq('->', field('result', $.type_reference))), field('body', $.block),
     ),
     parameter: $ => seq(choice(
       seq(optional('...'), field('name', $.identifier)),

@@ -83,7 +83,7 @@ priv fn bind_arguments(m: Module, f: Signature, args: Vec<str>) -> Map<str, Valu
         flags.insert(param.flag.clone(), i)
         if !param.short.is_empty() { flags.insert(param.short.clone(), i) }
     }
-    let positional = false
+    let positional = f.raw_args
     let next: u64 = 0
     let i: u64 = 0
     while i < args.len() {

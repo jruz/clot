@@ -158,6 +158,10 @@ priv fn function_header(mut p: Parser) -> Signature fails { Diagnostic } {
             break
         }
     }
+    let raw_args = accept(mut p, "raw")
+    if raw_args && (id.text != "main" || params.len() != 1 || !params[0].rest) {
+        fail problem(id, "raw requires fn main(...argv: List<String>)")
+    }
     let output: Option<Token> = .None
     let result = ""
     if accept(mut p, "->") {
@@ -170,7 +174,7 @@ priv fn function_header(mut p: Parser) -> Signature fails { Diagnostic } {
     }
     let capabilities = declared_capabilities(mut p)?
     let last = p.tokens[p.index-1]
-    Signature { id, params, output, result, capabilities, start: p.index, declaration, end: last.at + last.text.len() }
+    Signature { id, raw_args, params, output, result, capabilities, start: p.index, declaration, end: last.at + last.text.len() }
 }
 
 priv fn signature(mut p: Parser) -> Signature fails { Diagnostic } {
