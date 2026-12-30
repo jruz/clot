@@ -79,6 +79,10 @@ clot graph tasks.clot --json
 
 `clot graph` lists linked functions without running them. Each `path::name` definition has direct `dependencies`, reverse `callers`, and individual `calls`. Check `unknown` before treating a function with no dependencies as a pure leaf. Offsets are file-local UTF-8 bytes, from `fn` to just after the closing brace.
 
+Use `clot context tasks.clot tasks.clot::build --json` for bounded source and edges. Replace `context` with `inspect`, `dependencies`, `callers` or `impact` to narrow the response. Use `clot effects FILE --json` to inspect inferred capabilities and `clot fingerprint FILE --json` to distinguish interface and body edits.
+
+Use a bodyless `pub fn` to check a client before its implementation exists. Supply the matching definition in the sibling `.impl.clot` file before strict checking or execution. Declare `needs {}` to require purity.
+
 Use `clot merge base.clot ours.clot theirs.clot` to preview a three-way merge by function name. All three files resolve imports relative to `ours.clot`. Review stdout and check stderr for contract changes and affected callers. Overlapping edits and changes outside functions require manual resolution. Add `--apply` to update only `ours.clot` after a strict check.
 
 By default, `clot doc` reads `tasks.clot`. Search public functions and `main` by signature, type or description. Check for missing descriptions with `--check`; `--coverage` counts documented functions. HTML goes to stdout. `--test` executes inline tests. Review the suggested version bump against actual behavior: a signature comparison cannot prove output parity. Use `clot diff before.clot after.clot --json` for machine-readable changes and the bump suggestion.
