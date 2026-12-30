@@ -123,17 +123,18 @@
         echo "────────────────────────────────"
         printf "  %-15s %s\n" \
           "channel:" "nixos-${pkgs.lib.trivial.release}" \
-          "clot:" "${pkgs.stdenv.hostPlatform.system} (static)" \
           "blood:" "${blood.version}" \
           "clang:" "${pkgs.clang.version}" \
           "tree-sitter:" "${pkgs.tree-sitter.version}"
+        if command -v clot >/dev/null; then
+          printf "  %-15s %s\n" "clot:" "$(command -v clot)"
+        fi
       '';
       development = with pkgs; [
         devBlood
         clang
         gh
         git
-        clot
         llvmPackages.llvm
         jq
         openssl
@@ -195,6 +196,10 @@
       devShells.x86_64-linux.default = pkgs.mkShell {
         inherit shellHook;
         packages = development;
+      };
+      devShells.x86_64-linux.ci = pkgs.mkShell {
+        inherit shellHook;
+        packages = development ++ [ clot ];
       };
       devShells.x86_64-linux.bench = pkgs.mkShell {
         shellHook = shellHook + ''
