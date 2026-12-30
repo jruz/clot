@@ -1,0 +1,42 @@
+type Row {
+  label: String
+  status: String
+  selected: Bool
+}
+
+type View {
+  title: String
+  rows: List<Row>
+  hint: String
+}
+
+fn render_row(row: Row) -> String {
+  let cursor = match row.selected {
+    true => "> ",
+    false => "  "
+  }
+  let badge = match row.status {
+    "done" => "[x]",
+    "running" => "[~]",
+    "failed" => "[!]",
+    "queued" => "[ ]",
+    _ => row.status
+  }
+  [cursor, badge, " ", row.label] | join ""
+}
+
+/// Render a build queue snapshot as a terminal panel.
+pub fn render(view: View) -> String {
+  let rows = view.rows | map { row => render_row(row) } | join "\n"
+  let body = match rows {
+    "" => "(no runs)",
+    _ => rows
+  }
+  [view.title, body, view.hint] | join "\n"
+}
+
+/// Render a JSON array of snapshots in order.
+pub fn evaluate(line: String) -> Result<String> {
+  let views: List<View> = line | from json?
+  views | map { view => render(view) } | to json
+}

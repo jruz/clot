@@ -1,0 +1,32 @@
+{
+  "revision": "7de039cc2965f54c0ad8e8841c835b9a9f8c4a8a",
+  "flake_lock_sha256": "ecb5e893a80198a89033627fc0a743d33efe265da69cad3c59baf74b93bdc005",
+  "reference_cli": {
+    "clot": "0.4.0+dev",
+    "sha256": "aa8245ca25015a187323908c4b8d69e24394433a7021629fdafd0f00c9580cf2"
+  },
+  "lix": "2.95.4",
+  "tmux": "3.7c",
+  "bench_shell": {
+    "blood": "0.0.26",
+    "clang": "21.1.8",
+    "ocaml": "5.5.2",
+    "rustc": "1.99.1",
+    "rustc_llvm": "23.1.6",
+    "cargo": "1.99.0",
+    "hyperfine": "2.0.0"
+  },
+  "machine": {
+    "kernel": "Linux 7.3.7 x86_64",
+    "cpu": "AMD Ryzen 9 7945HX with Radeon Graphics",
+    "microcode": "0xa60120c",
+    "cores": 16,
+    "threads_per_core": 2,
+    "cpus_allowed": "0-31",
+    "boost": true,
+    "cpu0_scaling_driver": "amd-pstate-epp",
+    "cpu0_scaling_governor": "powersave",
+    "cpu0_energy_performance_preference": "balance_performance",
+    "mem_total_kib": 63471648
+  }
+}

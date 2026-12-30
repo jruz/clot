@@ -1,0 +1,5 @@
+import "./policy" as policy
+
+fn main() {
+  policy.evaluate(read_line())?
+}

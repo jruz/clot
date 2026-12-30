@@ -1,0 +1,23 @@
+type Stop {
+  origin: String
+  active_subagents: Int
+  outcome: String
+}
+/// Decide whether a completed turn should notify the user.
+pub fn decide(event: Stop) -> String {
+  match event.outcome {
+    "Done" => match event.active_subagents == 0 {
+      true => "Notify",
+      false => "Skip"
+    },
+    _ => "Skip"
+  }
+}
+/// Evaluate a JSON array of stop events in order.
+pub fn evaluate(line: String) -> Result<String> {
+  let
+  events: List<Stop> = line | from json?
+  events | map {
+    event => decide(event)
+  } | to json
+}
