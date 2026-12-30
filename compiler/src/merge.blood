@@ -68,7 +68,7 @@ priv fn merge_file(linked: Linker) -> MergeFile fails { Diagnostic, NotFound } {
 
 priv fn merge_snapshot(path: str, source: str) -> Option<MergeFile> needs { std.sys.Fs, std.sys.Stdio } {
     let output = DiagnosticOutput {}
-    let .Some(linked) = link_source(path, source, false, true, mut output) else { return .None }
+    let .Some(linked) = link_source(path, source, false, true, .None, mut output) else { return .None }
     let snapshot = merge_file(linked) catch {
         Diagnostic { at, message } => { report(path, source, Diagnostic { at, message }); return .None },
         NotFound { .. } => { std.sys.Stdio.eprintln("cannot identify all definitions in $path"); return .None },
