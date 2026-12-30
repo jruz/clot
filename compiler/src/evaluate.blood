@@ -164,6 +164,13 @@ priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: 
             .Exit => {
                 fail ScriptExit { at, code: exit_code(stack.pop()?, at)? }
             },
+            .WriteStdout => {
+                let text = as_text(stack.pop()?, at)?
+                std.sys.Stdio.write_out(text) catch {
+                    std.sys.IoError { .. } => { fail Diagnostic { at, message: "cannot write stdout" } },
+                }
+                stack.push(.Unit)
+            },
             .Eprint => {
                 let text = as_text(stack.pop()?, at)?
                 std.sys.Stdio.write_err_bytes(text) catch {

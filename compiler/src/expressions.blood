@@ -132,12 +132,13 @@ priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagn
     }
     if m.signatures.lookup(t.text) is .Some(f) { return call_expr(mut p, mut m, mut b, f, t)? }
     if m.externs.contains(t.text) { return external(mut p, mut m, mut b, t)? }
-    if t.text == "exec" || t.text == "inherit" || t.text == "capture" || t.text == "capture_in" {
+    if t.text == "exec" || t.text == "inherit" || t.text == "inherit_status" || t.text == "capture" || t.text == "capture_in" {
         expect(mut p, "(")?
         expected_expression(mut p, mut m, mut b, "List<String>")?
         let mode: ProcessMode = match t.text {
             "exec" => .Exec,
             "inherit" => .Inherit,
+            "inherit_status" => .InheritStatus,
             "capture_in" => .CaptureIn,
             _ => .Capture,
         }
@@ -158,10 +159,14 @@ priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagn
         }
         expect(mut p, ")")?
         b.fallible = true
-        let result = if mode is .Exec || mode is .Inherit { "String" } else { "ProcessOutput" }
+        let result = match mode {
+            .Exec | .Inherit => "String",
+            .InheritStatus => "Int",
+            .Capture | .CaptureIn => "ProcessOutput",
+        }
         return instruction(mut b, t, result, .Argv { mode, scope })
     }
-    if t.text == "exit" || t.text == "eprint" {
+    if t.text == "exit" || t.text == "eprint" || t.text == "write_stdout" {
         expect(mut p, "(")?
         let input = expression(mut p, mut m, mut b)?
         expect(mut p, ")")?
@@ -176,7 +181,7 @@ priv fn primary(mut p: Parser, mut m: Module, mut b: Block) -> str fails { Diagn
 priv fn script_sink(mut b: Block, t: Token, input: str) -> str fails { Diagnostic } {
     let exit = t.text == "exit"
     require_type(t, input, if exit { "Int" } else { "String" })?
-    instruction(mut b, t, "()", if exit { .Exit } else { .Eprint })
+    instruction(mut b, t, "()", if exit { .Exit } else if t.text == "write_stdout" { .WriteStdout } else { .Eprint })
 }
 
 priv fn stage(mut p: Parser, mut m: Module, mut b: Block, input: str) -> str fails { Diagnostic } {
@@ -201,7 +206,7 @@ priv fn stage(mut p: Parser, mut m: Module, mut b: Block, input: str) -> str fai
         json_schema(m, t, input, mut seen)?
         return instruction(mut b, t, "String", .Encode)
     }
-    if t.text == "exit" || t.text == "eprint" { return script_sink(mut b, t, input)? }
+    if t.text == "exit" || t.text == "eprint" || t.text == "write_stdout" { return script_sink(mut b, t, input)? }
     if text_stage(t.text) is .Some(op) { return text_transform(mut p, mut m, mut b, t, input, op)? }
     require_type(t, input, "String")?
     if t.text == "lines" { return instruction(mut b, t, "List<String>", .Lines) }

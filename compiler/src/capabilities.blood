@@ -29,7 +29,7 @@ priv fn capability(op: Op) -> Option<str> {
     match op {
         .External { .. } | .Argv { .. } | .Exit => .Some("process"),
         .Http { .. } => .Some("http"),
-        .Read | .Print | .Eprint => .Some("stdio"),
+        .Read | .Print | .WriteStdout | .Eprint => .Some("stdio"),
         .System(builtin) => match builtin {
             .Join | .Parent | .Name | .Stem | .Extension => .None,
             .IsTerminal => .Some("stdio"),
