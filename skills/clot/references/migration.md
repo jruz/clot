@@ -32,7 +32,7 @@ Declare the executable with `extern` and pass one string per argument.
 - Use `exec(argv)` to transform successful stdout. Clot forwards stderr separately.
 - Quote exact executable names such as `extern "ssh-add"`. Declare absolute paths separately.
 - Pipe `output.stderr | eprint` to write verbatim. Use `output.status | exit` for a status from 0 to 255.
-- Pipe a string list through `unique` to retain the first occurrence of each value.
+- Pipe a string list through `unique` to retain the first occurrence of each value. Pipe any list through `length` for an `Int` count.
 - Put `//` help after each parameter on its own line. Check `clot FILE --help` before forwarding rest arguments.
 - Use `capture(argv)` to inspect `stdout`, `stderr` and `status` without forwarding stderr or propagating the child’s exit code.
 - Use `inherit(argv)` for interactive programs. The child uses the caller’s stdin, stdout and stderr directly. Like `exec`, it returns `Result<String>`, but success yields `""` because the child already wrote its output. An uncaught failure preserves the exit code and can add a Clot diagnostic.

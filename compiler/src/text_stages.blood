@@ -1,12 +1,13 @@
 namespace clot
 
 @derive(Copy)
-priv enum TextStage { Trim, Lowercase, Sort, Unique, Split, Join, Contains, StartsWith, EndsWith, Replace, RegexCaptures }
+priv enum TextStage { Trim, Lowercase, Sort, Unique, Length, Split, Join, Contains, StartsWith, EndsWith, Replace, RegexCaptures }
 
 priv fn text_stage(id: str) -> Option<TextStage> {
     match id {
         "lowercase" => .Some(.Lowercase),
         "sort" => .Some(.Sort),
+        "length" => .Some(.Length),
         "unique" => .Some(.Unique),
         "trim" => .Some(.Trim),
         "split" => .Some(.Split),
@@ -21,11 +22,15 @@ priv fn text_stage(id: str) -> Option<TextStage> {
 }
 
 priv fn text_arg_count(op: TextStage) -> u64 {
-    match op { .Trim | .Lowercase | .Sort | .Unique => 0, .Replace => 2, _ => 1 }
+    match op { .Trim | .Lowercase | .Sort | .Unique | .Length => 0, .Replace => 2, _ => 1 }
 }
 
 priv fn text_transform(mut p: Parser, mut m: Module, mut b: Block, t: Token, input: str, op: TextStage) -> str fails { Diagnostic } {
-    require_type(t, input, if op is .Join || op is .Sort || op is .Unique { "List<String>" } else { "String" })?
+    if op is .Length {
+        list_element(t, input)?
+    } else {
+        require_type(t, input, if op is .Join || op is .Sort || op is .Unique { "List<String>" } else { "String" })?
+    }
     let parens = accept(mut p, "(")
     for i in 0..text_arg_count(op) {
         if parens && i > 0 { expect(mut p, ",")? }
@@ -36,6 +41,7 @@ priv fn text_transform(mut p: Parser, mut m: Module, mut b: Block, t: Token, inp
     if parens { expect(mut p, ")")? }
     let output = match op {
         .Trim | .Lowercase | .Join | .Replace => "String",
+        .Length => "Int",
         .RegexCaptures => "Result<List<String>>",
         .Split | .Sort | .Unique => "List<String>",
         .Contains | .StartsWith | .EndsWith => "Bool",
@@ -60,6 +66,10 @@ priv fn apply_text(op: TextStage, mut stack: Vec<Value>, at: u64) -> Value needs
             let parts = text_parts(last, at)?
             parts.sort()
             .List(parts.map { part => Value.Text(part.clone()) })
+        },
+        .Length => {
+            let .List(items) = last else { fail Diagnostic { at, message: "expected list" } }
+            .Number(std.json.Number { text: "${items.len()}" })
         },
         .Unique => {
             let seen: Set<str> = Set.new()
