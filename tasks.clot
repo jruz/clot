@@ -1,6 +1,5 @@
 import "./scripts/worktrees" as trees
 
-extern blood
 extern env
 extern nix
 extern jq
@@ -9,6 +8,8 @@ extern ln
 extern printenv
 extern test
 extern cp
+extern git
+extern tar
 extern rm
 extern awk
 
@@ -21,8 +22,15 @@ fn command(dir: String, args: List<String>) -> Result<String> {
   }
 }
 
+fn curl_flags() -> Result<String> {
+  let lib = exec(["printenv", "CLOT_CURL_LIB"]) | trim
+  ["RUSTFLAGS=-L native=", lib, " -C link-arg=-Wl,-rpath,", lib] | join ""
+}
+
 fn compiler(args: List<String>) -> Result<String> {
-  command("compiler", args)
+  let setup = make_dir_all("tmp")?
+  let flags = curl_flags()?
+  command(".", ["sandbox", "env", flags, "CARGO_TARGET_DIR=tmp/target", "cargo", ...args])
 }
 
 /// Manage Git worktrees and their branches.
@@ -30,22 +38,24 @@ pub fn worktrees(action: String, args: List<String>, --delete-remote: Bool) -> R
   trees.dispatch(action, args, delete_remote)
 }
 
-/// Apply Blood lint fixes to the compiler.
+/// Format the Rust compiler.
 pub fn fix() -> Result<String> {
-  compiler(["blood", "lint", "--fix"])
+  command(".", ["rustfmt", "--edition", "2024", "src/lib.rs", "src/main.rs"])
 }
 
 /// Type-check and lint the compiler.
 pub fn check() -> Result<String> {
-  let checked = compiler(["blood", "check"])?
-  let linted = compiler(["blood", "lint"])?
+  let checked = compiler(["check", "--locked"])?
+  let linted = compiler(["clippy", "--locked", "--all-targets"])?
   [checked, linted] | join "\n"
 }
 
 /// Build the release interpreter at bin/clot.
 pub fn build() -> Result<String> {
   let directory = make_dir_all("bin")?
-  compiler(["blood", "build", "--release", "-o", "../bin/clot"])
+  let built = compiler(["build", "--release", "--locked"])?
+  let installed = install_executable("tmp/target/release/clot", "bin/clot")?
+  built
 }
 
 /// Run inline tests in a Clot file with coverage.
@@ -57,8 +67,9 @@ pub fn coverage(file: String) -> Result<String> {
 pub fn test() -> Result<String> {
   let built = build()? | print
   let directory = make_dir_all("tmp")?
-  let units = compiler(["blood", "test"])? | print
+  let units = compiler(["test", "--locked"])? | print
   let checks = env("./bin/clot", "run", "scripts/test.clot")
+  let transport = env("./bin/clot", "test", "tests/fixtures/http.clot") | print
   let ip = coverage("examples/ip-info.clot")? | print
   coverage("examples/readiness.clot")
 }
@@ -67,7 +78,7 @@ pub fn test() -> Result<String> {
 pub fn build_static() -> Result<String> {
   let setup = make_dir_all("tmp")?
   let directory = make_dir_all("bin")?
-  let built = nix("build", ".#source", "--no-update-lock-file", "--out-link", "tmp/release")
+  let built = nix("build", ".#clot-linux-x86_64", "--no-update-lock-file", "--out-link", "tmp/release")
   let installed = install_executable("tmp/release/bin/clot", "bin/clot-musl")?
   "bin/clot-musl"
 }
@@ -162,14 +173,15 @@ pub fn compiler_coverage() -> Result<String> {
   let ready = make_dir_all("tmp")?
   let clean = exec(["rm", "-rf", "tmp/profiles"])
   let profiles = make_dir_all("tmp/profiles")?
-  let built = compiler(["blood", "build", "--pgo", "generate", "-o", "../tmp/instrumented"])?
+  let built = compiler(["rustc", "--locked", "--bin", "clot", "--", "-C", "instrument-coverage"])?
+  let installed = install_executable("tmp/target/debug/clot", "tmp/instrumented")?
   let profile = "LLVM_PROFILE_FILE=tmp/profiles/%p.profraw"
   let scripts = env(profile, "tmp/instrumented", "run", "scripts/test.clot")
   let suites = ["examples/ip-info.clot", "examples/readiness.clot"] | map { file => env(profile, "tmp/instrumented", "test", file, "--coverage") }
   let preview = env(profile, "tmp/instrumented", "--dry-run", "ci-check")
   let merged = env("llvm-profdata", "merge", "tmp/profiles", "-o", "tmp/clot.profdata")
   let counts = env("llvm-profdata", "show", "--all-functions", "--counts", "tmp/clot.profdata")
-  let report = """/^  blood[$]clot_clot[.]/ { own=1; next }
+  let report = """/^  .*clot/ { own=1; next }
     own && /Block counts:/ { total++; if ($0 ~ /[1-9]/) hit++; own=0 }
     END { if (!total) exit 1; printf "Compiler functions exercised: %d/%d (%.1f%%)", hit, total, 100*hit/total }"""
   let summary = capture_in(["awk", report], ".", counts)
@@ -203,7 +215,7 @@ pub fn benchmark_prepare() -> Result<String> {
 }
 
 fn sandbox(script: String) -> Result<String> {
-  nix("develop", ".#bench", "--command", "sandbox", "./bin/clot", "run", script)
+  nix("develop", ".#bench", "--command", "sandbox", "env", curl_flags()?, "./bin/clot", "run", script)
 }
 
 fn compare(script: String) -> Result<String> {
@@ -211,8 +223,9 @@ fn compare(script: String) -> Result<String> {
   let clean = exec(["rm", "-rf", "tmp/bench"])
   let dirs = ["ocaml", "rust", "blood"] | map { lang => make_dir_all(path_join("tmp/bench", lang))? }
   let ocaml = exec(["cp", "-R", "../ocaml/src", "tmp/bench/ocaml/"])
-  let rust = exec(["cp", "-R", "../rust/src", "../rust/Cargo.toml", "../rust/Cargo.lock", "tmp/bench/rust/"])
-  let blood_src = exec(["cp", "-R", "compiler", "tmp/bench/blood/"])
+  let rust = exec(["cp", "-R", "src", "Cargo.toml", "Cargo.lock", "tmp/bench/rust/"])
+  let reference = git("archive", "--output=tmp/bench/reference.tar", "7de039cc2965f54c0ad8e8841c835b9a9f8c4a8a", "compiler")
+  let blood_src = tar("-xf", "tmp/bench/reference.tar", "-C", "tmp/bench/blood")
   let compiled = sandbox("scripts/compilers.clot")? | print
   sandbox(script)
 }

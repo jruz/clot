@@ -27,79 +27,33 @@
           makeWrapper "$out/libexec/blood/blood" "$out/bin/blood" --prefix PATH : ${pkgs.clang}/bin
         '';
       };
-      mkSysroot =
-        static:
-        pkgs.runCommand "clot-musl"
-          {
-            nativeBuildInputs = [ pkgs.pkg-config ];
-            buildInputs = [ static.curl.dev ];
-          }
-          ''
-            mkdir -p $out/usr/lib
-            mkdir $out/usr/include
-            cp -R ${static.stdenv.cc.libc.dev}/include/. $out/usr/include/
-            cp -R ${static.curl.dev}/include/curl $out/usr/include/
-            cp ${static.stdenv.cc.libc}/lib/*.{a,o} $out/usr/lib/
-            for dir in $(pkg-config --static --libs-only-L libcurl) -L${static.brotli.lib}/lib -L${static.libunistring}/lib; do
-              for file in "''${dir#-L}"/*.a; do
-                if [[ -f $file ]]; then cp -n "$file" $out/usr/lib/; fi
-              done
+      project = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).package;
+      mkClot =
+        host:
+        host.rustPlatform.buildRustPackage {
+          pname = project.name;
+          inherit (project) version;
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [
+              ./Cargo.toml
+              ./Cargo.lock
+              ./src
+            ];
+          };
+          cargoLock.lockFile = ./Cargo.lock;
+          doCheck = false;
+          nativeBuildInputs = pkgs.lib.optional host.stdenv.hostPlatform.isStatic host.buildPackages.pkg-config;
+          buildInputs = pkgs.lib.optionals host.stdenv.hostPlatform.isLinux [ host.curl ];
+          preBuild = pkgs.lib.optionalString host.stdenv.hostPlatform.isStatic ''
+            for flag in $(pkg-config --static --libs libcurl); do
+              export RUSTFLAGS="$RUSTFLAGS -C link-arg=$flag"
             done
-            mv $out/usr/lib/libcurl{,-static}.a
-            pkg-config --static --libs-only-l libcurl | sed 's/-lcurl /-lcurl-static /g' > $out/usr/lib/curl-libs
           '';
-      sysroot = mkSysroot pkgs.pkgsStatic;
-      sdk = nixpkgs.legacyPackages.aarch64-darwin.apple-sdk_15.src;
-      crossCC =
-        flags:
-        pkgs.writeShellScript "clang" ''
-          exec ${pkgs.llvmPackages.clang-unwrapped}/bin/clang -fuse-ld=lld -B${pkgs.llvmPackages.lld}/bin ${flags} "$@"
-        '';
-      mkLinux =
-        arch: root:
-        pkgs.stdenvNoCC.mkDerivation {
-          name = "clot";
-          src = ./compiler;
-          nativeBuildInputs = [ blood ];
-          BLOOD_MUSL_SYSROOT = root;
-          BLOOD_CC = pkgs.writeShellScript "clang" ''
-            args=()
-            for arg in "$@"; do
-              case "$arg" in
-                -lcurl)
-                  read -ra libs < ${root}/usr/lib/curl-libs
-                  args+=("''${libs[@]}")
-                  continue ;;
-                -c|-E|-S|-M|-MM|-fsyntax-only) exec ${pkgs.llvmPackages.clang-unwrapped}/bin/clang "$@" ;;
-                --sysroot=*|--|-march=*|-Wl,-z,nopack-relative-relocs|-Wl,--push-state|-Wl,--pop-state|-Wl,--push-state,--as-needed) continue ;;
-              esac
-              args+=("''${arg/-unknown-linux-musl/-linux-musl}")
-            done
-            exec ${pkgs.zig_0_15}/bin/zig cc -L${root}/usr/lib "''${args[@]}"
-          '';
-          dontStrip = true;
-          buildPhase = ''
-            export HOME=$TMPDIR
-            blood build --release --target ${arch}-unknown-linux-musl -o clot
-          '';
-          installPhase = "install -Dm755 clot $out/bin/clot";
+          dontFixup = host.stdenv.hostPlatform.isDarwin;
+          meta.mainProgram = "clot";
         };
-      mkMac =
-        arch:
-        pkgs.stdenvNoCC.mkDerivation {
-          name = "clot-macos-${arch}";
-          src = ./compiler;
-          nativeBuildInputs = [ blood ];
-          BLOOD_CC = crossCC "-isysroot ${sdk} -Wl,-adhoc_codesign";
-          SDKROOT = sdk;
-          dontFixup = true;
-          buildPhase = ''
-            export HOME=$TMPDIR
-            blood build --release --target ${arch}-apple-darwin -o clot
-          '';
-          installPhase = "install -Dm755 clot $out/bin/clot";
-        };
-      clot = mkLinux "x86_64" sysroot;
+      clot = mkClot pkgs;
       benchmarkSandbox =
         pkgs.runCommand "comparison-sandbox" { nativeBuildInputs = [ pkgs.makeWrapper ]; }
           ''
@@ -109,7 +63,7 @@
               --add-flags '--ro-bind /etc/resolv.conf /etc/resolv.conf --ro-bind /etc/hosts /etc/hosts' \
               --add-flags '--setenv HOME /tmp --setenv CARGO_HOME /app/tmp/cargo' \
               --add-flags '--setenv SSL_CERT_FILE ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt' \
-              --add-flags '--symlink ${pkgs.bash}/bin/bash /bin/sh --setenv PATH "$PATH"' \
+              --add-flags '--symlink ${pkgs.bash}/bin/bash /bin/sh --symlink ${pkgs.coreutils}/bin/env /usr/bin/env --setenv PATH "$PATH"' \
               --add-flags '--ro-bind "$PWD" /app --bind "$PWD/tmp" /app/tmp --chdir /app --'
           '';
       devBlood = pkgs.runCommand "clot-dev-blood" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
@@ -123,15 +77,22 @@
         echo "────────────────────────────────"
         printf "  %-15s %s\n" \
           "channel:" "nixos-${pkgs.lib.trivial.release}" \
-          "blood:" "${blood.version}" \
+          "cargo:" "${pkgs.cargo.version}" \
           "clang:" "${pkgs.clang.version}" \
           "tree-sitter:" "${pkgs.tree-sitter.version}"
         if command -v clot >/dev/null; then
           printf "  %-15s %s\n" "clot:" "$(command -v clot)"
         fi
       '';
+      cargoEnv = ''
+        export CLOT_CURL_LIB=${pkgs.curl.out}/lib
+      '';
       development = with pkgs; [
-        devBlood
+        cargo
+        rustc
+        curl
+        curl.dev
+        benchmarkSandbox
         clang
         gh
         git
@@ -174,7 +135,6 @@
           };
         };
       sourcePackages = rec {
-        inherit blood sysroot;
         source = clot;
         release = pkgs.linkFarm "clot-release" {
           clot-linux-x86_64 = "${clot-linux-x86_64}/bin/clot";
@@ -182,10 +142,10 @@
           clot-macos-x86_64 = "${clot-macos-x86_64}/bin/clot";
           clot-macos-aarch64 = "${clot-macos-aarch64}/bin/clot";
         };
-        clot-macos-aarch64 = mkMac "aarch64";
-        clot-macos-x86_64 = mkMac "x86_64";
-        clot-linux-x86_64 = clot;
-        clot-linux-aarch64 = mkLinux "aarch64" (mkSysroot nixpkgs.legacyPackages.aarch64-linux.pkgsStatic);
+        clot-macos-aarch64 = mkClot nixpkgs.legacyPackages.aarch64-darwin;
+        clot-macos-x86_64 = mkClot intelMac.legacyPackages.x86_64-darwin;
+        clot-linux-x86_64 = mkClot pkgs.pkgsStatic;
+        clot-linux-aarch64 = mkClot pkgs.pkgsCross.aarch64-multiplatform.pkgsStatic;
       };
     in
     {
@@ -194,27 +154,39 @@
         { default = binary system; } // pkgs.lib.optionalAttrs (system == "x86_64-linux") sourcePackages
       ) manifest.platforms;
       devShells.x86_64-linux.default = pkgs.mkShell {
-        inherit shellHook;
-        packages = development;
+        shellHook = shellHook + cargoEnv;
+        packages = development ++ [
+          pkgs.rustfmt
+          pkgs.clippy
+        ];
       };
       devShells.x86_64-linux.ci = pkgs.mkShell {
-        inherit shellHook;
-        packages = development ++ [ clot ];
+        shellHook = shellHook + cargoEnv;
+        packages = development ++ [
+          pkgs.rustfmt
+          pkgs.clippy
+          clot
+        ];
+      };
+      devShells.x86_64-linux.rust = pkgs.mkShell {
+        shellHook = shellHook + cargoEnv;
+        packages = development;
       };
       devShells.x86_64-linux.bench = pkgs.mkShell {
-        shellHook = shellHook + ''
-          printf "  %-15s %s\n" \
-            "ocaml:" "${pkgs.ocaml.version}" \
-            "rustc:" "${pkgs.rustc.version}" \
-            "hyperfine:" "${pkgs.hyperfine.version}"
-        '';
+        shellHook =
+          shellHook
+          + cargoEnv
+          + ''
+            printf "  %-15s %s\n" \
+              "ocaml:" "${pkgs.ocaml.version}" \
+              "rustc:" "${pkgs.rustc.version}" \
+              "hyperfine:" "${pkgs.hyperfine.version}"
+          '';
         packages =
           development
           ++ (with pkgs; [
-            benchmarkSandbox
+            devBlood
             ocaml
-            cargo
-            rustc
           ]);
       };
     };

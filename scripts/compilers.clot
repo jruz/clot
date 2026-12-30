@@ -8,5 +8,6 @@ fn main() {
   let rust = env("-C", "tmp/bench/rust", "cargo", "build", "--locked", "--release")
   let ml = cp("tmp/bench/ocaml/bin/clot", "tmp/clot-ocaml")
   let rs = cp("tmp/bench/rust/target/release/clot", "tmp/clot-rust")
-  cp("bin/clot", "tmp/clot-blood")
+  let blood = env("-C", "tmp/bench/blood/compiler", "blood", "build", "--release", "-o", "../bin/clot")
+  cp("tmp/bench/blood/bin/clot", "tmp/clot-blood")
 }
