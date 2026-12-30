@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn module(p: &mut Parser) -> Checked<Module> {
     let mut m = Module::default();
-    while current(p) != "" {
+    while !current(p).is_empty() {
         let start = peek(p).span.start;
         let public = accept(p, "pub");
         match current(p) {

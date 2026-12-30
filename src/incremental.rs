@@ -6,8 +6,7 @@ use std::{env, fs};
 mod cache;
 mod fingerprint;
 mod impact;
-#[path = "system/sri.rs"]
-mod sri;
+use crate::system::sri;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 fn target() -> String {

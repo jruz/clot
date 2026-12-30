@@ -1,6 +1,6 @@
 mod files;
 mod inputs;
-mod sri;
+pub(crate) mod sri;
 mod terminal;
 
 use crate::model::*;

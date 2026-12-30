@@ -48,7 +48,7 @@ fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
     }
 }
 
-pub(super) fn digest(mut input: Vec<u8>) -> String {
+pub(crate) fn digest(mut input: Vec<u8>) -> String {
     let bits = (input.len() as u64) * 8;
     input.push(128);
     input.resize((input.len() + 8).next_multiple_of(64) - 8, 0);

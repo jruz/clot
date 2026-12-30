@@ -88,7 +88,7 @@ fn schedule(
             if cancelled.load(Ordering::Acquire) {
                 break;
             }
-            if let Err(err) = thread::Builder::new().spawn_scoped(scope, &worker) {
+            if let Err(err) = thread::Builder::new().spawn_scoped(scope, worker) {
                 cancelled.store(true, Ordering::Release);
                 return Err(error(
                     &Span::default(),
