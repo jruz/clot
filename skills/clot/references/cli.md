@@ -35,6 +35,12 @@ clot --json --effects run echo.clot -- green
 
 Look for the external command and stdout effect. Review conditional effects too. Clot cannot see inside external programs. Neither preview is a sandbox. Unlike a preview, `--confirm` can proceed to execution.
 
+## Persistent calls
+
+Use `clot worker FILE FUNCTION` for a pure public function. Write one JSON request per line. Each request gets one reply. The limit is 1 MiB per line.
+
+For `pub fn label(name: String) -> String { name }`, send `{"id":1,"args":["Ada"]}`. Expect `{"id":1,"result":"Ada"}`. Send `{"cancel":1}` to cancel an outstanding call. Use `--serial` for synchronous calls without cancellation.
+
 ## Forward trailing arguments
 
 Save as `args.clot`:

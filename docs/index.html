@@ -39,6 +39,11 @@
         <pre><code>brew install --cask jruz/tap/clot</code></pre>
         <p>Already have a checkout? Run this from its root to install the release pinned by its manifest into your Nix profile:</p>
         <pre><code>nix profile install .</code></pre>
+        <h3>Call a pure function repeatedly</h3>
+        <p>Run <code>clot worker FILE FUNCTION</code> to load a public function once. Write one JSON request per line, up to 1 MiB. For <code>pub fn label(name: String) -&gt; String { name }</code>, send:</p>
+        <pre><code>{"id":1,"args":["Ada"]}</code></pre>
+        <p>The reply is <code>{"id":1,"result":"Ada"}</code>. Send <code>{"cancel":1}</code> to cancel a pending request. Use <code>--serial</code> for synchronous requests without cancellation.</p>
+        <p>Rust hosts can use <code>clot::compile</code> and <code>clot::invoke</code> directly. See <code>tests/policy.rs</code> for snapshot replacement and rollback.</p>
         <h3>Run your first script</h3>
         <p>In an empty directory, save this as <code>hello.clot</code>. Clot prints the final value of <code>main</code>.</p>
         <pre><code><b>fn</b> main() {
