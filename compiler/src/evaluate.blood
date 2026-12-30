@@ -11,10 +11,12 @@ priv fn exit_code(value: Value, at: u64) -> u8 fails { Diagnostic } {
     code.to_u8()
 }
 
+priv struct TailCall { args: Vec<Value>, at: u64 }
 priv struct Raised { value: Value }
 
 priv fn evaluate(m: Module, b: Block, move locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { ScriptExit, Diagnostic } {
-    eval_ops(m, b, mut locals, mut effects, hits, depth) catch {
+    eval_ops(m, b, mut locals, mut effects, hits, depth, "") catch {
+        TailCall { at, .. } => { fail Diagnostic { at, message: "unexpected tail call" } },
         Raised { value } => value,
         NotFound { .. } => { fail Diagnostic { at: 0, message: "missing operand" } },
         _ => ?,
@@ -25,33 +27,45 @@ priv fn call(m: Module, id: str, mut stack: Vec<Value>, mut effects: Effects, hi
     if depth >= 128 { fail Diagnostic { at, message: "call depth exceeded" } }
     let .Some(f) = m.signatures.get_view(id) else { fail Diagnostic { at, message: "unknown function $id" } }
     let .Some(body) = m.routines.get_view(id) else { fail Diagnostic { at, message: "missing function body" } }
-    if effects.testing {
-        let args = stack.slice(stack.len()-f.params.len(), stack.len())
-        let invocation = Invocation { id: id.clone(), args }
-        let replacement = mock_for(effects, invocation, at)?
-        effects.calls.push(invocation)
-        if replacement is .Some(rule) {
-            stack.truncate(stack.len()-f.params.len())
-            return evaluate(m, rule.body, rule.locals.clone(), mut effects, hits, depth+1)?
+    let site = at
+    loop {
+        if effects.testing {
+            let args = stack.slice(stack.len()-f.params.len(), stack.len())
+            let invocation = Invocation { id: id.clone(), args }
+            let replacement = mock_for(effects, invocation, site)?
+            effects.calls.push(invocation)
+            if replacement is .Some(rule) {
+                stack.truncate(stack.len()-f.params.len())
+                return evaluate(m, rule.body, rule.locals.clone(), mut effects, hits, depth+1)?
+            }
+            if effects.overrides.targets.lookup(id) is .Some(target) {
+                return call(m, target, mut stack, mut effects, hits, depth+1, site)?
+            }
+            if effects.overrides.blocked.contains(id) { fail Diagnostic { at: site, message: "unmocked module function: $id" } }
         }
-        if effects.overrides.targets.lookup(id) is .Some(target) {
-            return call(m, target, mut stack, mut effects, hits, depth+1, at)?
+        let locals: Map<str, Value> = Map.new()
+        for i in 0..f.params.len() {
+            let param = f.params[f.params.len()-1-i]
+            locals.insert(param.id.text.clone(), stack.pop()?)
         }
-        if effects.overrides.blocked.contains(id) { fail Diagnostic { at, message: "unmocked module function: $id" } }
+        return eval_ops(m, body, mut locals, mut effects, hits, depth+1, id) catch {
+            TailCall { args, at: next } => {
+                site = next
+                for arg in move args { stack.push(arg) }
+                continue
+            },
+            Raised { value } => value,
+            NotFound { .. } => { fail Diagnostic { at: 0, message: "missing operand" } },
+            _ => ?,
+        }
     }
-    let locals: Map<str, Value> = Map.new()
-    for i in 0..f.params.len() {
-        let param = f.params[f.params.len()-1-i]
-        locals.insert(param.id.text.clone(), stack.pop()?)
-    }
-    evaluate(m, body, move locals, mut effects, hits, depth+1)?
 }
 
 priv fn match_key(input: Value) -> str {
     match input { .Text(_) | .Bool(_) => display(input), .Variant { tag, .. } => tag.clone(), _ => "" }
 }
 
-priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64, at: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { ScriptExit, Raised, Diagnostic, NotFound } {
+priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64, at: u64, tail: str) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { TailCall, ScriptExit, Raised, Diagnostic, NotFound } {
     let key = match_key(input)
     for arm in arms {
         if !arm.keys.is_empty() && !arm.keys.contains(key) { continue }
@@ -62,7 +76,7 @@ priv fn branch(m: Module, arms: Vec<Branch>, input: Value, locals: Map<str, Valu
                 scope.insert(arm.binding.clone(), payload.get(0)?)
             } else { scope.insert(arm.binding.clone(), input.clone()) }
         }
-        return eval_ops(m, arm.body, mut scope, mut effects, hits, depth)?
+        return eval_ops(m, arm.body, mut scope, mut effects, hits, depth, tail)?
     }
     fail Diagnostic { at, message: "no matching pattern" }
 }
@@ -72,9 +86,12 @@ priv fn run_command(cmd: Command, effects: Effects, mut stack: Vec<Value>) needs
     stack.push(value)
 }
 
-priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { ScriptExit, Raised, Diagnostic, NotFound } {
+priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: Effects, hits: Hits, depth: u64, tail: str) -> Value needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Transport } fails { TailCall, ScriptExit, Raised, Diagnostic, NotFound } {
     let stack: Vec<Value> = []
+    let remaining = b.ops.len()
+    let suffix: u64 = if remaining > 0 && b.ops[remaining-1].op is .Unwrap { 1 } else { 0 }
     for expr in b.ops {
+        remaining -= 1
         let at = expr.at
         match expr.op {
             .Probe(index) => hits.flags[index].store(true, .Relaxed),
@@ -123,12 +140,14 @@ priv fn eval_ops(m: Module, b: Block, mut locals: Map<str, Value>, mut effects: 
                 assert_called(effects.calls, pattern, expected, count, at)?
             },
             .Call(id) => {
+                if remaining == suffix && id == tail { fail TailCall { args: stack, at } }
                 let result = call(m, id, mut stack, mut effects, hits, depth, at)?
                 stack.push(result)
             },
             .Match(arms) => {
                 let input = stack.pop()?
-                stack.push(branch(m, arms, input, locals, mut effects, hits, depth, at)?)
+                let target = if remaining == suffix { tail } else { "" }
+                stack.push(branch(m, arms, input, locals, mut effects, hits, depth, at, target)?)
             },
             .Unwrap => {
                 let value = stack.pop()?
