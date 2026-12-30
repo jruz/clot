@@ -18,16 +18,29 @@ priv fn review_flag(arg: str) -> Option<ReviewMode> {
     }
 }
 
-priv fn expand_script(mut args: Vec<str>) {
+priv fn expand_script(mut args: Vec<str>) -> bool {
     let i: u64 = 0
-    while i < args.len() && (review_flag(args[i]).is_some() || args[i] == "--json") { i += 1 }
-    if i == args.len() || (!args[i].contains("/") && !args[i].ends_with(".clot")) { return }
-    let script = args.slice(0, i)
+    let script: Vec<str> = []
+    let grants: Vec<str> = []
+    while i < args.len() {
+        if review_flag(args[i]).is_some() || args[i] == "--json" {
+            script.push(args[i].clone())
+            i += 1
+        } else if args[i] == "--allow-env" {
+            if i+1 == args.len() || args[i+1].starts_with("-") { return false }
+            grants.push(args[i].clone())
+            grants.push(args[i+1].clone())
+            i += 2
+        } else { break }
+    }
+    if i == args.len() || (!args[i].contains("/") && !args[i].ends_with(".clot")) { return grants.is_empty() }
     script.push("run")
     script.push(args[i].clone())
+    for arg in grants { script.push(arg.clone()) }
     script.push("--")
     for j in i+1..args.len() { script.push(args[j].clone()) }
     args = script
+    true
 }
 
 priv fn review_options(mut args: Vec<str>) -> Option<Review> needs { std.sys.Stdio } {

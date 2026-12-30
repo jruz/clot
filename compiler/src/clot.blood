@@ -41,7 +41,10 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             std.sys.Stdio.write_out("$COMPILER_VERSION\n")?
             return 0
         }
-        expand_script(mut args)
+        if !expand_script(mut args) {
+            std.sys.Stdio.eprintln("usage: clot --allow-env NAME [--allow-env NAME ...] FILE [args...]")
+            return 1
+        }
         let .Some(review) = review_options(mut args) else { return 1 }
         if !args.is_empty() && args[0] == "doc" { return doc_command(args)? }
         if !args.is_empty() && args[0] == "merge" { return merge_command(args, review)? }
