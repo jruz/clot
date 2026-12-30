@@ -62,7 +62,7 @@ static size_t header(char *data, size_t size, size_t count, void *target) {
 
 #define SET(option, value) if (curl_easy_setopt(c, CURLOPT_##option, value) != CURLE_OK) goto done
 
-uint64_t clot_http_send(Request *r, const char *url, bool post, const char *body,
+uint64_t clot_http_send(Request *r, const char *url, const char *method, const char *body,
                         size_t length, uint64_t timeout_ms,
                         uint64_t *fields_size, uint64_t *body_size) {
     CURL *c = curl_easy_init();
@@ -80,7 +80,8 @@ uint64_t clot_http_send(Request *r, const char *url, bool post, const char *body
     SET(HEADERDATA, &r->fields);
     SET(WRITEFUNCTION, append);
     SET(WRITEDATA, &r->body);
-    if (post) {
+    SET(CUSTOMREQUEST, method);
+    if (length || strcmp(method, "GET") != 0) {
         SET(POSTFIELDSIZE_LARGE, (curl_off_t)length);
         SET(POSTFIELDS, length ? body : "");
     }

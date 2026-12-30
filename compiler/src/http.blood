@@ -1,7 +1,7 @@
 namespace clot
 
 @derive(Copy)
-priv enum HttpMethod { Get, Post, Download, Pages }
+priv enum HttpMethod { Get, Post, Request, Download, Pages }
 @derive(Copy)
 priv struct HttpOp { method: HttpMethod, headers: bool, limit: u64, timeout_ms: u64, accept_any_status: bool }
 
@@ -22,6 +22,7 @@ priv fn http_types(mut m: Module) {
 
 priv fn http_builtin(id: str) -> Option<HttpMethod> {
     match id {
+        "http_request" => .Some(.Request),
         "http_pages" => .Some(.Pages),
         "http_get" => .Some(.Get),
         "http_post" | "http_post_response" => .Some(.Post),
@@ -33,15 +34,19 @@ priv fn http_builtin(id: str) -> Option<HttpMethod> {
 priv fn http_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token, method: HttpMethod) -> str fails { Diagnostic } {
     expect(mut p, "(")?
     expected_expression(mut p, mut m, mut b, "String")?
+    if method is .Request {
+        expect(mut p, ",")?
+        expected_expression(mut p, mut m, mut b, "String")?
+    }
     let limit = if method is .Pages {
         expect(mut p, ",")?
         bounded_number(mut p, "page count", 100)?
     } else { 1 }
-    if method is .Post || method is .Download {
+    if http_has_body(method) || method is .Download {
         expect(mut p, ",")?
         expected_expression(mut p, mut m, mut b, "String")?
     }
-    let accept_any_status = t.text == "http_post_response"
+    let accept_any_status = method is .Request || t.text == "http_post_response"
     if accept_any_status { expect(mut p, ",")? }
     let headers = accept_any_status || accept(mut p, ",")
     if headers { expected_expression(mut p, mut m, mut b, "List<HttpHeader>")? }
@@ -58,8 +63,22 @@ priv fn http_expr(mut p: Parser, mut m: Module, mut b: Block, t: Token, method: 
     instruction(mut b, t, result, .Http(HttpOp { method, headers, limit, timeout_ms, accept_any_status }))
 }
 
-priv fn http_key(method: HttpMethod, url: str) -> str {
-    if method is .Post { "POST $url" } else { "GET $url" }
+priv fn http_has_body(method: HttpMethod) -> bool {
+    method is .Post || method is .Request
+}
+
+priv fn http_verb(method: HttpMethod, value: Value) -> Option<str> {
+    match method {
+        .Get | .Download | .Pages => .Some("GET"),
+        .Post => .Some("POST"),
+        .Request => {
+            let .Text(verb) = value else { return .None }
+            match verb {
+                "GET" | "POST" | "PATCH" | "PUT" | "DELETE" => .Some(verb.clone()),
+                _ => .None,
+            }
+        },
+    }
 }
 
 priv fn http_mock(mut p: Parser) -> HttpReply fails { Diagnostic } {
@@ -106,8 +125,11 @@ priv fn http_value(op: HttpOp, mut stack: Vec<Value>, effects: Effects, at: u64)
             headers.push(HttpHeader { name: as_text(fields.get("name")?, at)?, value: as_text(fields.get("value")?, at)? })
         }
     }
-    let arg = if op.method is .Get || op.method is .Pages { "" } else { as_text(stack.pop()?, at)? }
+    let path = if op.method is .Download { as_text(stack.pop()?, at)? } else { "" }
+    let body = if http_has_body(op.method) { as_text(stack.pop()?, at)? } else { "" }
     let url = as_text(stack.pop()?, at)?
+    let value = if op.method is .Request { stack.pop()? } else { Value.Unit }
+    let .Some(verb) = http_verb(op.method, value) else { return invalid("unsupported HTTP method", at) }
     if !url.starts_with("https://") && !url.starts_with("http://") { return invalid("expected HTTP or HTTPS URL", at) }
     let pages: Vec<Value> = []
     let seen: Set<str> = Set.new()
@@ -116,18 +138,18 @@ priv fn http_value(op: HttpOp, mut stack: Vec<Value>, effects: Effects, at: u64)
     for _ in 0..op.limit {
         if !seen.insert(current.clone()) { return invalid("HTTP pagination cycle", at) }
         let reply = if effects.testing {
-            let .Some(mock) = effects.http.lookup(http_key(op.method, current)) else {
+            let .Some(mock) = effects.http.lookup("$verb $current") else {
                 fail Diagnostic { at, message: "unmocked HTTP request" }
             }
             mock
         } else {
-            http_send(op.method, current, arg, headers, op.timeout_ms) catch {
+            http_send(verb, current, body, headers, op.timeout_ms) catch {
                 HttpFailure { message } => { return invalid(message, at) },
             }
         }
         total += reply.body.len()
         if op.method is .Pages && total > 64 * 1024 * 1024 { return invalid("HTTP pages exceed 64 MiB", at) }
-        let response = http_result(reply, op, arg, effects.testing, at)
+        let response = http_result(reply, op, path, effects.testing, at)
         if !(op.method is .Pages) || response is .Err { .. } { return response }
         let next = next_page(url, response) catch {
             HttpFailure { message } => { return invalid(message, at) },
@@ -139,13 +161,13 @@ priv fn http_value(op: HttpOp, mut stack: Vec<Value>, effects: Effects, at: u64)
     invalid("HTTP page limit exceeded", at)
 }
 
-priv fn http_result(reply: HttpReply, op: HttpOp, arg: str, testing: bool, at: u64) -> Value needs { std.sys.Fs } {
+priv fn http_result(reply: HttpReply, op: HttpOp, path: str, testing: bool, at: u64) -> Value needs { std.sys.Fs } {
     let status = reply.meta.status
     if !op.accept_any_status && (status < 200 || status >= 300) { return invalid("HTTP status $status", at) }
     let fields = http_fields(reply.meta)
     if op.method is .Download {
         if testing { return .Record(fields) }
-        std.sys.Fs.write(arg, reply.body) catch {
+        std.sys.Fs.write(path, reply.body) catch {
             std.sys.IoError { .. } => { return invalid("cannot write HTTP download", at) },
         }
     } else {

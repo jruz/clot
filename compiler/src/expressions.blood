@@ -318,7 +318,9 @@ priv fn test_case(mut p: Parser, mut m: Module) -> Case fails { Diagnostic } {
                 continue
             }
             if http_builtin(id.text) is .Some(method) && !m.externs.contains(id.text) {
-                let key = http_key(method, literal(mut p)?)
+                let value = if method is .Request { Value.Text(literal(mut p)?) } else { Value.Unit }
+                let .Some(verb) = http_verb(method, value) else { fail problem(id, "unsupported HTTP method") }
+                let key = "$verb ${literal(mut p)?}"
                 if http.contains(key) { fail problem(id, "duplicate HTTP mock") }
                 http.insert(key, http_mock(mut p)?)
                 continue

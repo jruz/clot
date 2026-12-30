@@ -91,9 +91,11 @@ priv fn inspect_system(mut plan: Inspection, graph: Linker, at: u64, op: SystemO
 
 priv fn inspect_http(mut plan: Inspection, graph: Linker, at: u64, op: HttpOp, mut stack: Vec<Value>) fails { NotFound } {
     if op.headers { let _ = stack.pop()? }
-    let arg = if op.method is .Post || op.method is .Download { stack.pop()? } else { Value.Unit }
-    let method = match op.method { .Post => "POST", .Pages => "GET PAGES", _ => "GET" }
-    note(mut plan, graph, at, method, origin(stack.pop()?))
+    let arg = if http_has_body(op.method) || op.method is .Download { stack.pop()? } else { Value.Unit }
+    let url = stack.pop()?
+    let value = if op.method is .Request { stack.pop()? } else { Value.Unit }
+    let method = if op.method is .Pages { "GET PAGES" } else { http_verb(op.method, value) ?? "HTTP" }
+    note(mut plan, graph, at, method, origin(url))
     if op.method is .Download { note(mut plan, graph, at, "WRITE", target(arg)) }
 }
 

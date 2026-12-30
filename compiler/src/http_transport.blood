@@ -14,7 +14,7 @@ priv shareable extern service Transport {
     fn captures(input: std.ffi.CStr, pattern: std.ffi.CStr, mut offsets: [u64]) -> i64 = "clot_regex_captures"
     fn open() -> Option<Request> = "clot_http_new"
     fn header(r: Request, line: std.ffi.CStr) -> bool = "clot_http_header"
-    fn send(r: Request, url: std.ffi.CStr, post: bool, body: [u8], timeout_ms: u64, mut fields_size: u64, mut body_size: u64) -> u64 = "clot_http_send"
+    fn send(r: Request, url: std.ffi.CStr, method: std.ffi.CStr, body: [u8], timeout_ms: u64, mut fields_size: u64, mut body_size: u64) -> u64 = "clot_http_send"
     fn copy(r: Request, mut fields: [u8], mut body: [u8]) -> bool = "clot_http_copy"
     fn close(r: Request) = "clot_http_free"
 }
@@ -44,7 +44,7 @@ priv fn response_headers(bytes: Vec<u8>) -> Vec<HttpHeader> fails { HttpFailure 
     headers
 }
 
-priv fn http_send(method: HttpMethod, url: str, arg: str, headers: Vec<HttpHeader>, timeout_ms: u64) -> HttpReply needs { Transport } fails { HttpFailure } {
+priv fn http_send(method: str, url: str, payload: str, headers: Vec<HttpHeader>, timeout_ms: u64) -> HttpReply needs { Transport } fails { HttpFailure } {
     let failure = HttpFailure { message: "HTTP transport failed" }
     let .Some(r) = Transport.open() else { fail failure }
     defer Transport.close(r)
@@ -53,7 +53,8 @@ priv fn http_send(method: HttpMethod, url: str, arg: str, headers: Vec<HttpHeade
     let status = provide { std.mem.Arena } {
         for h in headers { request_header(r, h.name, h.value)? }
         let target = std.ffi.CStr.from_str(url) catch { _ => { fail HttpFailure { message: "invalid HTTP URL" } } }
-        Transport.send(r, target, method is .Post, arg, timeout_ms, mut n, mut m)
+        let verb = std.ffi.CStr.from_str(method) catch { _ => { fail failure } }
+        Transport.send(r, target, verb, payload, timeout_ms, mut n, mut m)
     }
     if status == 0 { fail failure }
     let fields = Vec.filled<u8>(n, 0)
